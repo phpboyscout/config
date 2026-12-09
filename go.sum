@@ -42,8 +42,8 @@ github.com/stretchr/testify v1.12.1 h1:EuwCh5fleGS7H32xRwO3wRGT7DxrDhLAT6FF8MpWD
 github.com/stretchr/testify v1.12.1/go.mod h1:MDEgiDPPsNp5cuIrHPPCyornHKgEVbtFUmoNlxoYthg=
 gitlab.com/phpboyscout/go/errors v0.4.1 h1:dIe0XMAkQlY1ICGhtbU+5ioJD5Wj5prkF+QP1nwuf0M=
 gitlab.com/phpboyscout/go/errors v0.4.1/go.mod h1:/8d5w6/fFkCJDVkxZTd8vmVuqzJTmMorsfBtRz1cz30=
-gitlab.com/phpboyscout/go/yamldoc v0.10.0 h1:WUVaLlikWNGfSsR7Wn/t+M84e3M005PSYK8yKG21SA4=
-gitlab.com/phpboyscout/go/yamldoc v0.10.0/go.mod h1:K6UMfEoCSMb7Cg6o9p7W+dkhqy2k7b44HzxjG+03790=
+gitlab.com/phpboyscout/go/yamldoc v0.10.1 h1:jNBY13nTQrXRtfL/ngxQbPWKec6A3jfm3Tw4aQo07zs=
+gitlab.com/phpboyscout/go/yamldoc v0.10.1/go.mod h1:y+YOSrzkWtAHI++Fg/3UNbqTB+4vgK/74LcVFPcMrsY=
 go.yaml.in/yaml/v3 v3.0.6 h1:zcDfvjXEqTQmpjniUBLc91xYJMB2c4QOFxEF/LCEckM=
 go.yaml.in/yaml/v3 v3.0.6/go.mod h1:HVTZu1O7/Vkt2N+BFy8Zza+lnLsABggaTM2ZpNIGuKg=
 go.yaml.in/yaml/v4 v4.0.0 h1:/LG1pNO84Z4l603j/xMn69CcS5OYhMQ/f7l2LoQUGuw=
