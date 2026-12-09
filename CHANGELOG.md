@@ -1,5 +1,13 @@
 # Changelog
 
+## [v0.22.1](https://gitlab.com/phpboyscout/go/config/-/releases/v0.22.1)
+
+[Compare to previous version](https://gitlab.com/phpboyscout/go/config/-/compare/v0.22.0...v0.22.1)
+
+### Bug Fixes
+
+- **deps**: update module gitlab.com/phpboyscout/go/yamldoc to v0.10.1 ([9b930c5](https://gitlab.com/phpboyscout/go/config/-/commit/9b930c5b519b26443f64b7a2a5880d9a50c4af16))
+
 ## [v0.22.0](https://gitlab.com/phpboyscout/go/config/-/releases/v0.22.0)
 
 [Compare to previous version](https://gitlab.com/phpboyscout/go/config/-/compare/v0.21.4...v0.22.0)
