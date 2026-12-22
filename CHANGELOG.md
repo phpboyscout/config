@@ -1,5 +1,17 @@
 # Changelog
 
+## [v0.22.2](https://gitlab.com/phpboyscout/go/config/-/releases/v0.22.2)
+
+[Compare to previous version](https://gitlab.com/phpboyscout/go/config/-/compare/v0.22.1...v0.22.2)
+
+### Notes
+
+- Security fix: a source bounded by `Deny` or `Forbid` could still set the bounded value in a decoded struct (`Unmarshal`, `UnmarshalKey` and the typed sections), through a key spelled with an unusual Unicode letter. Struct fields are now filled only by keys the Store itself treats as the same, so a decode and `GetString` always agree. Upgrade if you use either to hold back a key from a source someone less trusted can write to.
+
+### Bug Fixes
+
+- fill struct fields by the Store's own key rule ([ba27c9a](https://gitlab.com/phpboyscout/go/config/-/commit/ba27c9a08d9ce45a4e6f32dbd493b138344daaf4))
+
 ## [v0.22.1](https://gitlab.com/phpboyscout/go/config/-/releases/v0.22.1)
 
 [Compare to previous version](https://gitlab.com/phpboyscout/go/config/-/compare/v0.22.0...v0.22.1)
