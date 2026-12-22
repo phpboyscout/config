@@ -526,13 +526,9 @@ func (v *View) pinned() *Snapshot {
 	return v.snap
 }
 
-// matchName is how the decoder pairs a key with a field. mapstructure's default
-// is strings.EqualFold, which in a case-sensitive Store would pick between
-// `PORT` and `Port` by map order. Spec 0015 D6.
+// matchName is how the decoder pairs a key with a field: by the Store's own rule,
+// because mapstructure's default, strings.EqualFold, equates keys the Store and
+// its filters hold to be different. Spec 0015 D6.
 func matchName(keys keyCase) func(mapKey, fieldName string) bool {
-	if keys.exact() {
-		return func(mapKey, fieldName string) bool { return mapKey == fieldName }
-	}
-
-	return strings.EqualFold
+	return func(mapKey, fieldName string) bool { return keys.key(mapKey) == keys.key(fieldName) }
 }

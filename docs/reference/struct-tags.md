@@ -191,7 +191,8 @@ Section decoding reads a different set, in this order of specificity:
 3. `json:"name"` is honoured as an alias when it differs from the above.
 4. The **lower-cased field name**, when no tag names it.
 
-In a store that folds keys, each name is then matched against keys in any case. In a store
+In a store that folds keys, each name is then matched against keys in any case, by the same
+lower-casing the store compares keys with. In a store
 built with `WithCaseSensitiveKeys`, every name is matched exactly: a tag must spell the key as
 the source does, and an untagged field `AccessKeyID` matches only the key `AccessKeyID`, not
 `accesskeyid` or `ACCESSKEYID`.
