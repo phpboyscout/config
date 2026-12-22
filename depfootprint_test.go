@@ -2,6 +2,7 @@ package config_test
 
 import (
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -36,8 +37,6 @@ var allowedModules = []string{
 	// module to the graph and nothing beneath it.
 	"gitlab.com/phpboyscout/go/errors",
 
-	// Command-line flags, for the flag backend.
-	"github.com/spf13/pflag",
 	// Type coercion, for the typed accessors.
 	"github.com/spf13/cast",
 	// Struct decoding, for sections and Unmarshal.
@@ -69,8 +68,21 @@ var allowedModules = []string{
 func TestDependencyFootprint(t *testing.T) {
 	t.Parallel()
 
+	assertFootprint(t, ".", allowedModules)
+}
+
+// Flags are the one reason to build pflag, so only cliflags may.
+func TestDependencyFootprint_CLIFlags(t *testing.T) {
+	t.Parallel()
+
+	assertFootprint(t, "./cliflags", append(slices.Clone(allowedModules), "github.com/spf13/pflag"))
+}
+
+func assertFootprint(t *testing.T, target string, allowed []string) {
+	t.Helper()
+
 	// The library graph only. Test-only dependencies never reach a consumer.
-	out, err := exec.Command("go", "list", "-deps", ".").Output()
+	out, err := exec.Command("go", "list", "-deps", target).Output()
 	if err != nil {
 		t.Fatalf("go list -deps: %v", err)
 	}
@@ -89,7 +101,7 @@ func TestDependencyFootprint(t *testing.T) {
 			continue
 		}
 
-		if !thirdParty(pkg) || permitted(pkg) {
+		if !thirdParty(pkg) || permitted(pkg, allowed) {
 			continue
 		}
 
@@ -120,8 +132,8 @@ func thirdParty(pkg string) bool {
 //
 // Prefix matching, so a module's subpackages are covered by one entry, and
 // major-version suffixes do not each need listing.
-func permitted(pkg string) bool {
-	for _, module := range allowedModules {
+func permitted(pkg string, allowed []string) bool {
+	for _, module := range allowed {
 		if pkg == module || strings.HasPrefix(pkg, module+"/") {
 			return true
 		}

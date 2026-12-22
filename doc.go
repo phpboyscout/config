@@ -10,12 +10,12 @@
 //	s, err := config.NewStore(ctx,
 //		config.WithFiles(config.OS(), "/etc/app.yaml", "/home/me/.app.yaml"),
 //		config.WithEnv("APP"),
-//		config.WithFlags(flags))
+//		cliflags.With(flags))
 //
 // Sources are added lowest precedence first, and a later one wins. Files,
 // compiled-in defaults ([WithReaders]), environment variables and command-line
-// flags are all ordinary layers, so precedence, provenance and shadowing work
-// the same way for each.
+// flags (from package cliflags) are all ordinary layers, so precedence,
+// provenance and shadowing work the same way for each.
 //
 // # Reading
 //

@@ -4,6 +4,8 @@ import (
 	"strings"
 
 	"gitlab.com/phpboyscout/go/errors"
+
+	"gitlab.com/phpboyscout/go/config/internal/keypath"
 )
 
 // ErrInvalidPattern is returned by [ValidatePattern], and when loading a
@@ -30,7 +32,7 @@ func ValidatePattern(pattern string) error {
 
 	for i, seg := range segs {
 		switch {
-		case isBlankKey(seg):
+		case keypath.IsBlank(seg):
 			return errors.Wrapf(ErrInvalidPattern, "%q has a blank segment", pattern)
 		case seg == "**" && i < len(segs)-1:
 			return errors.Wrapf(ErrInvalidPattern, "%q has ** before its last segment", pattern)

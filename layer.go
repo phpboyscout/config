@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"gitlab.com/phpboyscout/go/errors"
+
+	"gitlab.com/phpboyscout/go/config/internal/keypath"
 )
 
 // ErrKeyCollision is returned when two keys in one layer are the same key once
@@ -373,12 +375,6 @@ func (e emptyKey) Error() string {
 	return fmt.Sprintf("has %s under %q", what, e.at)
 }
 
-// isBlankKey reports whether a key has no text, which a layer is refused for
-// holding (ErrEmptyKey).
-func isBlankKey(key string) bool {
-	return strings.TrimSpace(key) == ""
-}
-
 func refusalOf(err error) error {
 	var empty emptyKey
 	if errors.As(err, &empty) {
@@ -438,7 +434,7 @@ func newKeyFolder(at string, size int, keys keyCase) *keyFolder {
 }
 
 func (f *keyFolder) add(key string, v any) error {
-	if isBlankKey(key) {
+	if keypath.IsBlank(key) {
 		return emptyKey{key: key, at: f.at}
 	}
 
@@ -554,13 +550,6 @@ func leafKeys(layers []Layer) []string {
 	}
 
 	return keys
-}
-
-// hasEmptySegment reports whether a dotted key names an empty or
-// whitespace-only key somewhere, which a layer is refused for holding
-// (ErrEmptyKey).
-func hasEmptySegment(key string) bool {
-	return slices.ContainsFunc(strings.Split(key, "."), isBlankKey)
 }
 
 // joinPath appends a segment to a dotted path, tolerating either being empty.

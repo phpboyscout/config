@@ -10,6 +10,7 @@ import (
 	"gitlab.com/phpboyscout/go/errors"
 
 	"gitlab.com/phpboyscout/go/config"
+	"gitlab.com/phpboyscout/go/config/cliflags"
 )
 
 // A Store built with WithCaseSensitiveKeys keeps every key as its source spells
@@ -663,14 +664,14 @@ func TestKeys_FlagsKeepTheirSpelling(t *testing.T) {
 		name  string
 		opts  []config.StoreOption
 		flag  string
-		bind  []config.FlagOption
+		bind  []cliflags.Option
 		read  string
 		other string
 	}{
 		{"folded, dashed name", nil, "log-level", nil, "log.level", "LOG.LEVEL"},
 		{"folded, mixed-case name", nil, "Log-Level", nil, "log.level", "Log.Level"},
 		{"exact, mixed-case name", exactMode, "Log-Level", nil, "Log.Level", ""},
-		{"exact, bound to a mixed-case key", exactMode, "level", []config.FlagOption{config.BindFlag("level", "Log.Level")}, "Log.Level", ""},
+		{"exact, bound to a mixed-case key", exactMode, "level", []cliflags.Option{cliflags.Bind("level", "Log.Level")}, "Log.Level", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -684,7 +685,7 @@ func TestKeys_FlagsKeepTheirSpelling(t *testing.T) {
 
 			store, err := config.NewStore(context.Background(), append(append([]config.StoreOption(nil), tc.opts...),
 				config.WithReaders(config.NamedSource{Name: "file", Content: []byte("app: demo\n")}),
-				config.WithFlags(flags, tc.bind...))...)
+				cliflags.With(flags, tc.bind...))...)
 			if err != nil {
 				t.Fatal(err)
 			}

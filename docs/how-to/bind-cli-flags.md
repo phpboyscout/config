@@ -7,7 +7,7 @@ tags: [how-to, flags, cli]
 # Bind CLI flags
 
 A command-line flag should override a configured value, but only when the user actually
-set it. `WithFlags` contributes a [pflag](https://github.com/spf13/pflag) flag set to the
+set it. `cliflags.With` contributes a [pflag](https://github.com/spf13/pflag) flag set to the
 `Store` as an ordinary layer, and it contributes **only the flags the user changed**.
 
 !!! note "Imports used below"
@@ -21,6 +21,7 @@ set it. `WithFlags` contributes a [pflag](https://github.com/spf13/pflag) flag s
         "github.com/stretchr/testify/require"
 
         "gitlab.com/phpboyscout/go/config"
+        "gitlab.com/phpboyscout/go/config/cliflags"
     )
     ```
 
@@ -30,12 +31,12 @@ Add it last. Precedence is the order sources are added, and an explicit flag is 
 deliberate input a user can give:
 
 ```go
-// cmd is a *cobra.Command here, but nothing requires cobra: WithFlags takes a
+// cmd is a *cobra.Command here, but nothing requires cobra: cliflags.With takes a
 // *pflag.FlagSet, so any source of one will do. See the testing recipe below.
 store, err := config.NewStore(ctx,
 	config.WithFiles(config.OS(), "/etc/mytool/config.yaml"),
 	config.WithEnv("MYTOOL"),
-	config.WithFlags(cmd.Flags()),
+	cliflags.With(cmd.Flags()),
 )
 if err != nil {
 	return err
@@ -62,26 +63,26 @@ unchanged flag.
 
 By default a flag name becomes a configuration key by replacing dashes with dots, so
 `--log-level` supplies `log.level` and `--server-port` supplies `server.port`. When the
-two genuinely differ, name the mapping with `BindFlag`:
+two genuinely differ, name the mapping with `cliflags.Bind`:
 
 ```go
 store, err := config.NewStore(ctx,
 	config.WithFiles(config.OS(), "config.yaml"),
-	config.WithFlags(cmd.Flags(),
-		config.BindFlag("port", "server.port"),
-		config.BindFlag("verbose", "log.level"),
+	cliflags.With(cmd.Flags(),
+		cliflags.Bind("port", "server.port"),
+		cliflags.Bind("verbose", "log.level"),
 	),
 )
 ```
 
-`BindFlag` takes the flag name **without** its leading dashes. Flags you do not mention
-still contribute under the derived key; `BindFlag` is an override, not an allow-list.
+`cliflags.Bind` takes the flag name **without** its leading dashes. Flags you do not mention
+still contribute under the derived key; `cliflags.Bind` is an override, not an allow-list.
 
 To keep a flag out of configuration altogether, such as an operational switch like
 `--output` that is nobody's setting, bind it to the empty key:
 
 ```go
-config.BindFlag("output", "")   // parsed as a flag, never a configuration value
+cliflags.Bind("output", "")   // parsed as a flag, never a configuration value
 ```
 
 Avoid dots inside flag names. A flag literally named `--a.b` maps verbatim to the key
@@ -89,7 +90,7 @@ Avoid dots inside flag names. A flag literally named `--a.b` maps verbatim to th
 afterwards. A flag name keeps its case, so `--Log-Level` maps to `Log.Level`. A store that
 folds keys then lower-cases it like any other key, so a flag name that differs only in case
 will not give you a distinct key. In a store built with `WithCaseSensitiveKeys` it will, and
-`BindFlag("level", "Log.Level")` is how a short flag name reaches a mixed-case key.
+`cliflags.Bind("level", "Log.Level")` is how a short flag name reaches a mixed-case key.
 
 A doubled dash inside a name, as in `--server--port`, would name an empty key, so that
 flag is skipped and contributes nothing.
@@ -179,7 +180,7 @@ func TestFlagBeatsFile(t *testing.T) {
 
 	store, err := config.NewStore(context.Background(),
 		config.WithFiles(fsys, "config.yaml"),
-		config.WithFlags(flags, config.BindFlag("port", "server.port")),
+		cliflags.With(flags, cliflags.Bind("port", "server.port")),
 	)
 	require.NoError(t, err)
 

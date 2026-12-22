@@ -19,11 +19,12 @@ from.
         "strings"
 
         "gitlab.com/phpboyscout/go/config"
+        "gitlab.com/phpboyscout/go/config/cliflags"
     )
     ```
 
     Snippets use `ctx` (a `context.Context`) and, where flags appear, `cmd`, a
-    `*cobra.Command`. Nothing requires cobra: `WithFlags` takes a `*pflag.FlagSet`, so
+    `*cobra.Command`. Nothing requires cobra: `cliflags.With` takes a `*pflag.FlagSet`, so
     any source of one will do. See [Bind CLI flags](bind-cli-flags.md).
 
 ## Build a store
@@ -37,7 +38,7 @@ store, err := config.NewStore(ctx,
 	config.WithReaders(config.NamedSource{Name: "embedded:defaults.yaml", Content: defaults}),
 	config.WithFiles(config.OS(), "/etc/mytool/config.yaml", "/home/me/.mytool/config.yaml"),
 	config.WithEnv("MYTOOL"),
-	config.WithFlags(cmd.Flags()),
+	cliflags.With(cmd.Flags()),
 )
 if err != nil {
 	return err
@@ -59,7 +60,7 @@ pointer copy rather than a load.
 There is no ranking baked into the module. **Backends are read in the order they are
 added, and later ones win.** The call above therefore resolves, highest first:
 
-1. changed CLI flags (`WithFlags`)
+1. changed CLI flags (`cliflags.With`)
 2. environment variables under `MYTOOL_` (`WithEnv`)
 3. `~/.mytool/config.yaml`
 4. `/etc/mytool/config.yaml`
@@ -194,8 +195,8 @@ order and behaving differently between runs of the same program.
 
 ## Bind flags
 
-`WithFlags` contributes only the flags the user actually changed. See
-[Bind CLI flags](bind-cli-flags.md) for why that filtering matters, and for `BindFlag`
+`cliflags.With` contributes only the flags the user actually changed. See
+[Bind CLI flags](bind-cli-flags.md) for why that filtering matters, and for `cliflags.Bind`
 when a flag name and its configuration key differ.
 
 ## Add a layer you computed at runtime
@@ -269,7 +270,7 @@ kept indefinitely and would quietly serve values that grew arbitrarily old.
 | `WithReaders(...NamedSource)` | in-memory sources, in precedence order; where compiled-in defaults belong |
 | `WithFiles(config.FS, ...string)` | one file backend per path; the first is the base and the last wins |
 | `WithEnv(string, ...EnvOption)` | environment variables under a required prefix |
-| `WithFlags(*pflag.FlagSet, ...FlagOption)` | the flags the user actually changed |
+| `cliflags.With(*pflag.FlagSet, ...Option)` | the flags the user actually changed |
 | `WithBackend(Backend)` | append a backend you implemented yourself |
 | `WithSchema(Schema)` | validate every candidate configuration before it is published |
 | `RequireFirstSource()` | make the first backend mandatory instead of optional |

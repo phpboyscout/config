@@ -40,7 +40,7 @@ would report rather than recover from.
 
 Returned by `NewStore` when no backend was supplied. A store with nothing to read has
 nothing to serve, so it is refused rather than returned empty. Add at least one of
-`WithFiles`, `WithReaders`, `WithEnv`, `WithFlags` or `WithBackend`.
+`WithFiles`, `WithReaders`, `WithEnv`, `cliflags.With` or `WithBackend`.
 
 ### `ErrInvalidConfig`
 
@@ -138,7 +138,7 @@ Reads do not return this. An unresolvable path reads as the zero value.
 `config: no writable layer for change`
 
 Returned when a change has nowhere to go: every layer that could hold it is read-only. A
-store built only from `WithReaders`, `WithEnv` and `WithFlags` can never accept a write.
+store built only from `WithReaders`, `WithEnv` and `cliflags.With` can never accept a write.
 Add a file backend, or a backend that implements `WritableBackend`.
 
 ### `ErrNotWritable`

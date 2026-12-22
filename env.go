@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"gitlab.com/phpboyscout/go/errors"
+
+	"gitlab.com/phpboyscout/go/config/internal/keypath"
 )
 
 // ErrAmbiguousEnvKey is returned when a set environment variable could
@@ -112,13 +114,13 @@ func (b *envBackend) Load(ctx context.Context, below []Layer) ([]Layer, error) {
 		// A name with a doubled or trailing underscore was never readable. The
 		// environment is ambient, so it is skipped rather than refused: a stray
 		// variable must not stop the tool starting (go/config#32).
-		if key == "" || hasEmptySegment(key) {
+		if key == "" || keypath.HasBlankSegment(key) {
 			continue
 		}
 
 		layers = append(layers, Layer{
 			Source: Source{Kind: SourceEnv, Name: name, Writable: false},
-			Values: nest(key, value),
+			Values: keypath.Nest(key, value),
 		})
 	}
 
@@ -178,17 +180,4 @@ func mapKey(suffix string, known []string, keys keyCase) (string, error) {
 // supply it, without the prefix.
 func envName(key string) string {
 	return strings.ToUpper(strings.ReplaceAll(key, ".", "_"))
-}
-
-// nest expands a dotted key into the nested map a layer is built from.
-func nest(key string, value any) map[string]any {
-	segs := strings.Split(key, ".")
-
-	current := value
-
-	for i := len(segs) - 1; i > 0; i-- {
-		current = map[string]any{segs[i]: current}
-	}
-
-	return map[string]any{segs[0]: current}
 }

@@ -39,6 +39,19 @@ That decoupling boundary is the reason the module exists, and it held. If your r
 packages are written this way, the port is confined to the code that constructs
 configuration, not the code that consumes it.
 
+!!! note "From v0.23.0, flags are in their own package"
+
+    Flag support moved to `gitlab.com/phpboyscout/go/config/cliflags`, so a library that only
+    reads configuration no longer builds pflag. The steps below use the new names. If you are
+    already on v0.3 or later, rename these and add the import; behaviour is unchanged.
+
+    | Before v0.23.0 | From v0.23.0 |
+    |---|---|
+    | `config.WithFlags(fs, opts...)` | `cliflags.With(fs, opts...)` |
+    | `config.NewFlagBackend(fs, opts...)` | `cliflags.NewBackend(fs, opts...)` |
+    | `config.BindFlag(name, key)` | `cliflags.Bind(name, key)` |
+    | `config.FlagOption` | `cliflags.Option` |
+
 ## Step 1: construction
 
 There is one constructor now. Sources are added in precedence order and later ones win,
@@ -62,7 +75,7 @@ store, err := config.NewStore(ctx,
     config.WithReaders(config.NamedSource{Name: "embedded:defaults.yaml", Content: defaults}),
     config.WithFiles(config.OS(), paths...),   // was an afero.Fs, see step 2
     config.WithEnv("MYTOOL"),
-    config.WithFlags(flags),
+    cliflags.With(flags),
     config.WithSchema(schema),
 )
 if err != nil && !errors.Is(err, config.ErrInvalidConfig) {
@@ -200,7 +213,7 @@ In tests, `mocks.MockContainable` becomes `mocks.NewMockReader`, with
 | `Containable.GetViper()` | typed accessors, `Store.Snapshot()`, `Store.AddLayer` | See below: the five real uses each have a first-class answer |
 | `Containable.Set(key, value)` | `Store.Apply(ctx, config.Set(...))` | Staging and persisting are one step now |
 | `Containable.WriteConfigAs(dest)` | `Store.Apply` | The old method wrote the *merged* view, including env-sourced secrets |
-| `Containable.BindPFlag(key, flag)` | `WithFlags(flags, BindFlag(...))` at construction | Bindings now survive a reload |
+| `Containable.BindPFlag(key, flag)` | `cliflags.With(flags, cliflags.Bind(...))` at construction | Bindings now survive a reload |
 | `Containable.ToJSON()` / `Dump(w)` | `Store.Snapshot().Values()` and marshal it yourself | The module no longer picks an output format for you |
 | `Containable.ConfigFiles()` | `Store.Sources()`, or `Snapshot().Layers()` filtered on `Kind == SourceFile` | Layers carry provenance, not just paths |
 | `Containable.Sub(key)` | `View.Sub(key) *View` | Still nil when absent, so `if sub != nil` guards behave |
@@ -369,14 +382,14 @@ everything:
 store, err := config.NewStore(ctx,
     config.WithFiles(fs, paths...),
     config.WithEnv("MYTOOL"),
-    config.WithFlags(flags,
-        config.BindFlag("log-level", "logging.level"), // only where name and key differ
+    cliflags.With(flags,
+        cliflags.Bind("log-level", "logging.level"), // only where name and key differ
     ),
 )
 ```
 
 The hyphen-to-dot convention (`server-port` → `server.port`) is applied for you, so
-`BindFlag` is needed only for the exceptions. The local `bindable` interface some consumers
+`cliflags.Bind` is needed only for the exceptions. The local `bindable` interface some consumers
 declared for this has nothing left to describe and should be deleted.
 
 ### `ToJSON` and `Dump`

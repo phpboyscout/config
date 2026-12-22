@@ -11,7 +11,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/spf13/pflag"
 	"gitlab.com/phpboyscout/go/errors"
 )
 
@@ -145,15 +144,6 @@ type NamedSource struct {
 func WithEnv(prefix string, opts ...EnvOption) StoreOption {
 	return func(s *Store) {
 		s.backends = append(s.backends, NewEnvBackend(prefix, opts...))
-	}
-}
-
-// WithFlags appends a backend contributing the flags the user actually
-// changed. Add it last: an explicit flag is the most deliberate input there
-// is.
-func WithFlags(flags *pflag.FlagSet, opts ...FlagOption) StoreOption {
-	return func(s *Store) {
-		s.backends = append(s.backends, NewFlagBackend(flags, opts...))
 	}
 }
 

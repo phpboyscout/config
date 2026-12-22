@@ -7,6 +7,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"gitlab.com/phpboyscout/go/config"
+	"gitlab.com/phpboyscout/go/config/cliflags"
 )
 
 // longSKey equals "secret" under Unicode case folding and differs from it under
@@ -65,7 +66,7 @@ func TestDecode_ABoundedSourceCannotFillTheBoundedField(t *testing.T) { //nolint
 	for name, backend := range map[string]config.Backend{
 		"file behind Deny":   config.Filtered(sectionBackend(longSKey), deny),
 		"env behind Deny":    config.Filtered(config.NewEnvBackend("DECODECASE"), deny),
-		"flag behind Deny":   config.Filtered(config.NewFlagBackend(flags), deny),
+		"flag behind Deny":   config.Filtered(cliflags.NewBackend(flags), deny),
 		"file behind Forbid": config.Constrained(sectionBackend(longSKey), config.Forbid("srv.secret")),
 	} {
 		if got, _ := decodeSection(t, config.WithBackend(backend)); got != "" {

@@ -10,6 +10,7 @@ import (
 	"gitlab.com/phpboyscout/go/errors"
 
 	"gitlab.com/phpboyscout/go/config"
+	"gitlab.com/phpboyscout/go/config/cliflags"
 )
 
 // An empty key cannot be addressed by a dotted path, and the module's own walks
@@ -173,7 +174,7 @@ func TestEmptyKey_AFlagNameWithAnEmptySegmentIsSkipped(t *testing.T) {
 		t.Fatalf("Parse: %v", err)
 	}
 
-	store, err := config.NewStore(context.Background(), config.WithBackend(config.NewFlagBackend(flags)))
+	store, err := config.NewStore(context.Background(), config.WithBackend(cliflags.NewBackend(flags)))
 	if err != nil {
 		t.Fatalf("NewStore: %v", err)
 	}
@@ -215,7 +216,7 @@ func TestEmptyKey_AFlagWithATrailingDashIsSkipped(t *testing.T) {
 				t.Fatalf("Parse: %v", err)
 			}
 
-			if _, err := config.NewStore(context.Background(), config.WithBackend(config.NewFlagBackend(flags))); err != nil {
+			if _, err := config.NewStore(context.Background(), config.WithBackend(cliflags.NewBackend(flags))); err != nil {
 				t.Errorf("NewStore: %v; a flag yielding an empty segment must be skipped", err)
 			}
 		})
@@ -242,7 +243,7 @@ func TestEmptyKey_AWhitespaceFlagSegmentIsSkipped(t *testing.T) {
 		t.Fatalf("Parse: %v", err)
 	}
 
-	if _, err := config.NewStore(context.Background(), config.WithBackend(config.NewFlagBackend(flags))); err != nil {
+	if _, err := config.NewStore(context.Background(), config.WithBackend(cliflags.NewBackend(flags))); err != nil {
 		t.Errorf("NewStore: %v; a flag yielding a whitespace-only key must be skipped", err)
 	}
 }

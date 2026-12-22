@@ -28,7 +28,7 @@ store, err := config.NewStore(ctx,
 	config.WithReaders(config.NamedSource{Name: "embedded:defaults.yaml", Content: defaults}),
 	config.WithFiles(config.OS(), "/etc/mytool/config.yaml", "/home/me/.mytool/config.yaml"),
 	config.WithEnv("MYTOOL"),
-	config.WithFlags(cmd.Flags()),
+	cliflags.With(cmd.Flags()),
 )
 ```
 

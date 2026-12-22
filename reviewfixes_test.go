@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/spf13/afero"
-	"github.com/spf13/pflag"
 	"gitlab.com/phpboyscout/go/errors"
 )
 
@@ -448,31 +447,6 @@ func TestUnmarshal_EmbeddedStructsAreInlined(t *testing.T) {
 
 	if got.Value.Name != "n" {
 		t.Errorf("Name = %q, want n", got.Value.Name)
-	}
-}
-
-// A repeatable flag is a list. String() renders one for display as "[a,b]", so
-// storing that gave a single garbage element instead of the values passed.
-func TestFlags_ARepeatableFlagStaysAList(t *testing.T) {
-	t.Parallel()
-
-	flags := pflag.NewFlagSet("test", pflag.ContinueOnError)
-	flags.StringSlice("tag", nil, "tags")
-
-	if err := flags.Parse([]string{"--tag", "a", "--tag", "b"}); err != nil {
-		t.Fatalf("parse: %v", err)
-	}
-
-	s, err := NewStore(context.Background(),
-		WithFiles(memFS(t, map[string]string{"/app.yaml": "x: 1\n"}), "/app.yaml"),
-		WithFlags(flags))
-	if err != nil {
-		t.Fatalf("NewStore: %v", err)
-	}
-
-	got := s.View().GetStringSlice("tag")
-	if len(got) != 2 || got[0] != "a" || got[1] != "b" {
-		t.Errorf("tag = %#v, want [a b]", got)
 	}
 }
 

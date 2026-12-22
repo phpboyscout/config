@@ -181,10 +181,11 @@ Flags go last, because someone typing a flag has the most immediate intent.
 and, as the last store option:
 
 ```go
-		config.WithFlags(flags),
+		cliflags.With(flags),
 ```
 
-Add `"os"` and `"github.com/spf13/pflag"` to the imports, then run all four layers at once:
+Add `"os"`, `"github.com/spf13/pflag"` and
+`"gitlab.com/phpboyscout/go/config/cliflags"` to the imports, then run all four layers at once:
 
 ```bash
 CFGDEMO_SERVER_PORT=7000 go run . --server-port 6000
@@ -199,7 +200,7 @@ log.level        = debug      log.level = debug (from config.yaml); also defined
 
 One value, four layers that could have supplied it, and the highest one won. `--server-port`
 became `server.port`: dashes become dots, the same way underscores do for the environment.
-Use `BindFlag` when a flag's name and its key genuinely differ; see
+Use `cliflags.Bind` when a flag's name and its key genuinely differ; see
 [Bind CLI flags](../how-to/bind-cli-flags.md).
 
 ### A flag you did not type contributes nothing
@@ -335,7 +336,7 @@ Four layers, one merge, and a value you can trace to the layer that supplied it:
 | Defaults | `WithReaders` | no | compiled into the binary |
 | File | `WithFiles` | yes | an operator edits it |
 | Environment | `WithEnv` | no | the platform injects it |
-| Flags | `WithFlags` | no | someone typed it |
+| Flags | `cliflags.With` | no | someone typed it |
 
 Only one of the four is writable, which is why routing has anything to decide.
 

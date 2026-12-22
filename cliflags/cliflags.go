@@ -1,27 +1,34 @@
-package config
+// Package cliflags contributes command-line flags to a [config.Store].
+//
+// It is separate from package config so that a library which only reads
+// configuration does not build pflag.
+package cliflags
 
 import (
 	"context"
 	"strings"
 
 	"github.com/spf13/pflag"
+
+	"gitlab.com/phpboyscout/go/config"
+	"gitlab.com/phpboyscout/go/config/internal/keypath"
 )
 
-// flagBackend contributes configuration from command-line flags.
-type flagBackend struct {
+// backend contributes configuration from command-line flags.
+type backend struct {
 	flags *pflag.FlagSet
 	// names maps flag names to configuration keys. A flag not listed here uses
 	// its own name with dashes converted to dots.
 	names map[string]string
 }
 
-// FlagOption configures the flag backend.
-type FlagOption func(*flagBackend)
+// Option configures the flag backend.
+type Option func(*backend)
 
-// BindFlag maps a flag name to a configuration key, for the cases where the
+// Bind maps a flag name to a configuration key, for the cases where the
 // two differ.
-func BindFlag(flagName, key string) FlagOption {
-	return func(b *flagBackend) {
+func Bind(flagName, key string) Option {
+	return func(b *backend) {
 		if b.names == nil {
 			b.names = map[string]string{}
 		}
@@ -30,7 +37,13 @@ func BindFlag(flagName, key string) FlagOption {
 	}
 }
 
-// NewFlagBackend returns a backend contributing flags the user actually
+// With appends a backend contributing the flags the user actually changed. Add
+// it last: an explicit flag is the most deliberate input there is.
+func With(flags *pflag.FlagSet, opts ...Option) config.StoreOption {
+	return config.WithBackend(NewBackend(flags, opts...))
+}
+
+// NewBackend returns a backend contributing flags the user actually
 // changed.
 //
 // Only changed flags contribute, and that is the whole point. Binding a flag
@@ -38,8 +51,8 @@ func BindFlag(flagName, key string) FlagOption {
 // configuration: the file says port 9090, nobody passed --port, and the
 // effective value is the flag default of 8080. The user then has no way to
 // discover why their configuration is being ignored.
-func NewFlagBackend(flags *pflag.FlagSet, opts ...FlagOption) Backend {
-	b := &flagBackend{flags: flags}
+func NewBackend(flags *pflag.FlagSet, opts ...Option) config.Backend {
+	b := &backend{flags: flags}
 
 	for _, opt := range opts {
 		opt(b)
@@ -48,15 +61,15 @@ func NewFlagBackend(flags *pflag.FlagSet, opts ...FlagOption) Backend {
 	return b
 }
 
-func (b *flagBackend) ID() string { return "flags" }
+func (b *backend) ID() string { return "flags" }
 
 // Capabilities reports flags as readable but never writable: a flag lives for
 // one invocation, so persisting to it is meaningless.
-func (b *flagBackend) Capabilities() Capabilities {
-	return Capabilities{}
+func (b *backend) Capabilities() config.Capabilities {
+	return config.Capabilities{}
 }
 
-func (b *flagBackend) Load(ctx context.Context, _ []Layer) ([]Layer, error) {
+func (b *backend) Load(ctx context.Context, _ []config.Layer) ([]config.Layer, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -65,26 +78,26 @@ func (b *flagBackend) Load(ctx context.Context, _ []Layer) ([]Layer, error) {
 		return nil, nil
 	}
 
-	var layers []Layer
+	var layers []config.Layer
 
 	b.flags.Visit(func(f *pflag.Flag) {
 		// Visit only walks flags the user actually set, which is exactly the
 		// filter this layer needs.
 		key := b.keyFor(f.Name)
-		if key == "" || hasEmptySegment(key) {
+		if key == "" || keypath.HasBlankSegment(key) {
 			return
 		}
 
-		layers = append(layers, Layer{
-			Source: Source{Kind: SourceFlag, Name: "--" + f.Name, Writable: false},
-			Values: nest(key, flagValue(f)),
+		layers = append(layers, config.Layer{
+			Source: config.Source{Kind: config.SourceFlag, Name: "--" + f.Name, Writable: false},
+			Values: keypath.Nest(key, flagValue(f)),
 		})
 	})
 
 	return layers, nil
 }
 
-func (b *flagBackend) keyFor(name string) string {
+func (b *backend) keyFor(name string) string {
 	if mapped, ok := b.names[name]; ok {
 		return mapped
 	}

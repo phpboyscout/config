@@ -4,8 +4,6 @@ import (
 	"context"
 	"testing"
 	"time"
-
-	"github.com/spf13/pflag"
 )
 
 // A schema describes what a value must *mean*, not how the layer that supplied
@@ -66,29 +64,6 @@ func TestValidate_AcceptsTypedValuesSuppliedAsStrings(t *testing.T) {
 
 	if got := v.GetFloat("server.ratio"); got != 0.75 {
 		t.Errorf("server.ratio = %v, want 0.75", got)
-	}
-}
-
-func TestValidate_AcceptsTypedValuesSuppliedByFlags(t *testing.T) {
-	t.Parallel()
-
-	flags := pflag.NewFlagSet("test", pflag.ContinueOnError)
-	flags.Int("server-port", 0, "port")
-
-	if err := flags.Parse([]string{"--server-port", "7070"}); err != nil {
-		t.Fatalf("parse: %v", err)
-	}
-
-	s, err := NewStore(context.Background(),
-		WithFiles(memFS(t, map[string]string{"/app.yaml": "server:\n  port: 8080\n"}), "/app.yaml"),
-		WithFlags(flags),
-		WithSchema(portOnlySchema(t)))
-	if err != nil {
-		t.Fatalf("a schema rejected a value supplied by a flag: %v", err)
-	}
-
-	if got := s.View().GetInt("server.port"); got != 7070 {
-		t.Errorf("server.port = %d, want 7070", got)
 	}
 }
 
