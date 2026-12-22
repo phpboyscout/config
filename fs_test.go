@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -198,21 +199,11 @@ func TestDir_AbsolutePathIsNotAMissingFile(t *testing.T) {
 func TestDir_DoesNotAccumulateDescriptors(t *testing.T) {
 	t.Parallel()
 
-	count := func() int {
-		entries, err := os.ReadDir("/proc/" + strconv.Itoa(os.Getpid()) + "/fd")
-		if err != nil {
-			return -1
-		}
+	dir := t.TempDir()
 
-		return len(entries)
-	}
-
-	if count() < 0 {
+	if descriptorsUnder(dir) < 0 {
 		t.Skip("/proc unavailable; descriptor counting is Linux-only")
 	}
-
-	dir := t.TempDir()
-	before := count()
 
 	for range 200 {
 		filesystem, err := Dir(dir)
@@ -229,10 +220,31 @@ func TestDir_DoesNotAccumulateDescriptors(t *testing.T) {
 		}
 	}
 
-	// A small margin for descriptors the runtime opens for its own reasons.
-	if leaked := count() - before; leaked > 5 {
+	// A small margin for roots the garbage collector has yet to close.
+	if leaked := descriptorsUnder(dir); leaked > 5 {
 		t.Errorf("200 Dir calls leaked %d descriptors; the root must not be held open", leaked)
 	}
+}
+
+// descriptorsUnder counts this process's open descriptors under dir, or returns
+// -1 where /proc is unavailable. Parallel tests hold others.
+func descriptorsUnder(dir string) int {
+	fds := "/proc/" + strconv.Itoa(os.Getpid()) + "/fd"
+
+	entries, err := os.ReadDir(fds)
+	if err != nil {
+		return -1
+	}
+
+	held := 0
+
+	for _, entry := range entries {
+		if target, err := os.Readlink(filepath.Join(fds, entry.Name())); err == nil && strings.HasPrefix(target, dir) {
+			held++
+		}
+	}
+
+	return held
 }
 
 // DirLister is what an adapter over a directory of files needs, and nothing in
