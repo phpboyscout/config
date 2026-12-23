@@ -89,7 +89,7 @@ func (c constraint) empty() bool { return len(c.forbid) == 0 && isNil(c.schema) 
 // Forbid declares keys this source must not supply. Supplying one is a failure,
 // reported against the key and the source that carried it.
 //
-// Patterns are the same glob shape [Deny] uses, so "credentials.*" covers the
+// Patterns are the same glob shape [Deny] uses, so "credentials.**" covers the
 // subtree. Use it for configuration that is legitimate somewhere else and wrong
 // here — a credential in a file, a production endpoint in a checked-in default.
 func Forbid(patterns ...string) ConstraintOption {
@@ -145,6 +145,10 @@ func (c *constrained) BindKeyCase(caseSensitive bool) error {
 }
 
 func (c *constrained) Load(ctx context.Context, prev []Layer) ([]Layer, error) {
+	if err := validatePatterns(c.rules.forbid); err != nil {
+		return nil, err
+	}
+
 	return c.inner.Load(ctx, prev)
 }
 

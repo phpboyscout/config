@@ -80,8 +80,7 @@ func (r filterRules) permits(segs []string, keys keyCase) bool {
 // wrong direction when what it is holding back is a secret.
 //
 // "**" is terminal: it consumes the rest of the path, so it is only meaningful
-// as the last segment. Anything after it would be unreachable, and a pattern
-// whose tail can never match is a typo worth not honouring quietly.
+// as the last segment. [ValidatePattern] refuses one anywhere else.
 //
 // In a folded Store both sides are folded: [Filtered] sees the backend's raw
 // keys, and the Store folds them afterwards, so a pattern must match every
@@ -238,6 +237,10 @@ func (f *filtered) BindKeyCase(caseSensitive bool) error {
 func (f *filtered) constrain(layers []Layer, r *ValidationResult) { innerConstrain(f.inner, layers, r) }
 
 func (f *filtered) Load(ctx context.Context, below []Layer) ([]Layer, error) {
+	if err := validatePatterns(f.rules.allow, f.rules.deny); err != nil {
+		return nil, err
+	}
+
 	layers, err := f.inner.Load(ctx, below)
 	if err != nil {
 		return nil, err

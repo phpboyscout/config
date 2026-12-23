@@ -190,9 +190,19 @@ wildcards. They are deliberately not regular expressions, because a mistake in a
 |---|---|
 | `name` | Exactly that segment. |
 | `*` | Exactly one segment, whatever it is. |
-| `**` | One or more remaining segments. Only meaningful as the last segment; anything written after it is ignored, so `db.**.host` means `db.**`. |
+| `**` | One or more remaining segments. Allowed only as the last segment. |
 
 A pattern with no `**` must have exactly as many segments as the path it matches.
+
+A malformed pattern stops the store loading, with
+[`ErrInvalidPattern`](errors.md#errinvalidpattern): one with a blank segment (`db..host`),
+with `**` before the last segment (`db.**.host`), or with `*` as part of a segment
+(`db.pass*`). Before v0.23.0 these loaded, and `Allow("db.**.host")` let through everything
+under `db`.
+
+To apply the same rule to a key without a store, call `config.MatchPattern(pattern, key,
+caseSensitive)`. It answers `false` for a key it cannot split and does not report a malformed
+pattern, so check patterns first with `config.ValidatePattern(pattern)`.
 
 A segment matches in any case, as keys do. `Deny("db.password")` and `Deny("DB.Password")`
 both hide a key the backend spells `DB.PASSWORD`. `Forbid` patterns on `config.Constrained`
@@ -221,7 +231,11 @@ against **leaf** paths only; the intermediate mappings on the way to a leaf are 
 themselves offered to the matcher. `db` is not a leaf, so no leaf path equals it.
 
 To keep a subtree, write `Allow("db.**")`. To keep only its direct children, write
-`Allow("db.*")`.
+`Allow("db.*")`. The same goes for holding one back: neither `Deny("db")` nor `Deny("db.*")`
+hides `db.primary.host`, and `Deny("db.**")` does.
+
+`MatchPattern` answers for whatever path it is given, so `MatchPattern("db", "db", false)` is
+`true` although no filter would act on it.
 
 ### Deny beats Allow, and no Allow means "everything"
 

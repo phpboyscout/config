@@ -111,7 +111,7 @@ this source.
 ```go
 config.WithBackend(config.Constrained(
     config.NewFileBackend(fsys, "app.yaml"),
-    config.Forbid("credentials.*"),
+    config.Forbid("credentials.**"),
     config.ConstraintName("project-config-file"),
 ))
 ```

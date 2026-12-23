@@ -277,6 +277,18 @@ It is refused at the same points as [`ErrKeyCollision`](#errkeycollision): `NewS
 returns no store, a reload keeps the last known good configuration, and `Store.AddLayer`
 withdraws the layer. Remove the key from the source, or give it a name.
 
+### `ErrInvalidPattern`
+
+`config: invalid key pattern: "db.**.host" has ** before its last segment`
+
+Returned by `config.ValidatePattern`, and when a source bounded by `Filtered` or
+`Constrained` loads with a malformed `Allow`, `Deny` or `Forbid` pattern. The message quotes
+the pattern and says what is wrong with it. See
+[filter patterns](keys-and-paths.md#filter-patterns-for-allow-and-deny) for the rules.
+
+`NewStore` returns no store. Fix the pattern: to cover everything beneath a section, end it
+with `.**`. Before v0.23.0 such a pattern loaded and was matched as best it could be.
+
 ### `ErrReadOnlyFS`
 
 `config: filesystem is read-only`
