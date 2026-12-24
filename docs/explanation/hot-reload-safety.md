@@ -242,6 +242,11 @@ Underneath, the mechanism adapts rather than pretending:
   native notification is unreliable, and hosts that have exhausted their watch descriptors.
   A mixed set is handled by watching what can be watched and polling the rest, rather than
   downgrading the whole set.
+- **Polling as well for a path that goes through a symbolic link.** The operating system
+  watches the file a link led to when the watch began, and says nothing when the link is
+  pointed somewhere else. So a deploy that switches `current` from one release to the next
+  is noticed at the next poll. An edit to the file itself is noticed at once until the link
+  is repointed, and at the next poll from then on.
 - **Re-establishing the watch after an atomic save.** Many editors save by writing a
   temporary file and renaming it over the original, which replaces the inode and leaves an
   inode-based watch pointing at a file nothing will ever write to again. The watcher

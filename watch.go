@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -114,7 +115,8 @@ type fsnotifyWatcher struct {
 }
 
 // register points the watcher at every path it can, returning how many it took
-// and which it could not.
+// and which need polling: the ones it could not, and the ones reached through a
+// link, whose repointing the operating system does not report.
 //
 // Paths the operating system cannot watch are collected rather than dropped. A
 // configured file that does not exist yet is the ordinary case — the overlay a
@@ -123,7 +125,7 @@ type fsnotifyWatcher struct {
 func (w *fsnotifyWatcher) register(watcher *fsnotify.Watcher, paths []string) (int, []string) {
 	watched := 0
 
-	var unwatchable []string
+	var polled []string
 
 	for _, p := range paths {
 		real, hasReal := w.resolve(p)
@@ -132,21 +134,33 @@ func (w *fsnotifyWatcher) register(watcher *fsnotify.Watcher, paths []string) (i
 		// without touching the disk; isReallyOnDisk would spend two Stat calls
 		// reaching the same conclusion.
 		if !hasReal || !w.isReallyOnDisk(p, real) {
-			unwatchable = append(unwatchable, p)
+			polled = append(polled, p)
 
 			continue
 		}
 
 		if err := watcher.Add(real); err != nil {
-			unwatchable = append(unwatchable, p)
+			polled = append(polled, p)
 
 			continue
+		}
+
+		if throughLink(real) {
+			polled = append(polled, p)
 		}
 
 		watched++
 	}
 
-	return watched, unwatchable
+	return watched, polled
+}
+
+// throughLink reports whether any part of path is a symbolic link, or can't be
+// shown not to be.
+func throughLink(path string) bool {
+	target, err := filepath.EvalSymlinks(path)
+
+	return err != nil || target != filepath.Clean(path)
 }
 
 // isReallyOnDisk reports whether a path seen through the filesystem is the same
@@ -180,7 +194,7 @@ func (w *fsnotifyWatcher) Watch(ctx context.Context, paths []string, onChange fu
 		return w.fallback.Watch(ctx, paths, onChange)
 	}
 
-	watched, unwatchable := w.register(watcher, paths)
+	watched, polled := w.register(watcher, paths)
 
 	if watched == 0 {
 		// Nothing could be watched — the paths may not exist yet. Polling
@@ -198,15 +212,13 @@ func (w *fsnotifyWatcher) Watch(ctx context.Context, paths []string, onChange fu
 	// watching.
 	cover := &coverage{poll: w.fallback, ctx: ctx, onChange: onChange}
 
-	if len(unwatchable) > 0 {
-		if err := cover.ensurePolled(unwatchable); err != nil {
-			// Reporting success would tell the caller the whole set is covered
-			// while a path is silently uncovered, which is the failure this
-			// design exists to prevent.
-			_ = watcher.Close()
+	if err := cover.ensurePolled(polled); err != nil {
+		// Reporting success would tell the caller the whole set is covered
+		// while a path is silently uncovered, which is the failure this
+		// design exists to prevent.
+		_ = watcher.Close()
 
-			return nil, err
-		}
+		return nil, err
 	}
 
 	done := make(chan struct{})
