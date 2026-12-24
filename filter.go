@@ -193,6 +193,9 @@ type filteredState struct {
 	// refuse writes to a key nothing owns.
 	mu       sync.RWMutex
 	withheld []string
+	// hidden records every path removed at the last Load, by the layer it came
+	// from. Unlike withheld it isn't limited to sensitive layers.
+	hidden map[Source][]string
 
 	binding keyCaseBinding
 }
@@ -267,31 +270,35 @@ func (f *filtered) Load(ctx context.Context, below []Layer) ([]Layer, error) {
 		return nil, err
 	}
 
-	out, withheld := f.filterLayers(layers)
+	out, hidden := f.filterLayers(layers)
+
+	var withheld []string
+
+	for source, paths := range hidden {
+		if innerSensitiveLayer(f.inner, source) {
+			withheld = append(withheld, paths...)
+		}
+	}
 
 	f.mu.Lock()
-	f.withheld = withheld
+	f.withheld, f.hidden = withheld, hidden
 	f.mu.Unlock()
 
 	return out, nil
 }
 
-// filterLayers applies the rules to each layer, and lists the sensitive paths
-// that removed.
-func (f *filtered) filterLayers(layers []Layer) ([]Layer, []string) {
-	var (
-		out      []Layer
-		withheld []string
-	)
+// filterLayers applies the rules to each layer, and lists the paths that
+// removed from each.
+func (f *filtered) filterLayers(layers []Layer) ([]Layer, map[Source][]string) {
+	var out []Layer
 
+	hidden := map[Source][]string{}
 	keys := f.binding.keys()
 
 	for _, layer := range layers {
 		kept, removed := filterValues(layer.Values, f.rules, nil, keys)
 
-		if innerSensitiveLayer(f.inner, layer.Source) {
-			withheld = append(withheld, removed...)
-		}
+		hidden[layer.Source] = append(hidden[layer.Source], removed...)
 
 		// A layer filtered down to nothing is dropped rather than contributed
 		// empty: an empty layer still occupies a place in the precedence order
@@ -304,7 +311,28 @@ func (f *filtered) filterLayers(layers []Layer) ([]Layer, []string) {
 		out = append(out, Layer{Source: layer.Source, Values: kept})
 	}
 
-	return out, withheld
+	return out, hidden
+}
+
+// hidesUnder reports whether this filter is hiding anything beneath a path of
+// the layer an edit is for.
+func (f *filtered) hidesUnder(target Source, path string) bool {
+	section := f.binding.keys().path(path) + "."
+
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+
+	for source, paths := range f.hidden {
+		if source.Name != target.Name || source.Document != target.Document {
+			continue
+		}
+
+		if slices.ContainsFunc(paths, func(p string) bool { return strings.HasPrefix(p, section) }) {
+			return true
+		}
+	}
+
+	return false
 }
 
 // refusesPath reports whether a Set would give this source a key the filter denies.
@@ -394,11 +422,18 @@ type filteredWritable struct {
 }
 
 // Prepare refuses a Set to a denied key, for a caller that did not come through
-// this package's routing.
+// this package's routing, and any edit that would delete keys the caller can't
+// see. The message leaves those keys out, because the filter exists to hide them.
 func (f *filteredWritable) Prepare(ctx context.Context, edits []Edit) (Pending, error) {
 	for _, e := range edits {
 		if !e.Remove && f.refusesPath(e.Path, e.Value) {
 			return nil, fmt.Errorf("%w: %q is denied by the filter on source %q", ErrInvalidTarget, e.Path, f.ID())
+		}
+
+		if f.hidesUnder(e.Target, e.Path) {
+			return nil, fmt.Errorf("%w: the filter on source %q hides keys under %q, so it can't be "+
+				"replaced or removed as a whole; change its visible keys one by one",
+				ErrInvalidTarget, f.ID(), e.Path)
 		}
 	}
 

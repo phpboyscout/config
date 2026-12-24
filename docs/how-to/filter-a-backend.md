@@ -75,8 +75,9 @@ key"* should mean. Three cases follow from it:
   to write them here. On a secret store, a section that mixes the two
   [can be refused](#saving-to-a-filtered-secret-store).
 
-`Remove` works on anything the filtered backend shows you. If a denied key should be
-refused and reported instead, use [`Constrained`](compose-schemas.md#bound-what-a-source-may-contribute).
+`Remove` works on anything the filtered backend shows you, except a
+[section with hidden keys](#a-section-with-hidden-keys-cant-be-replaced-or-removed-whole). If a denied
+key should be refused and reported instead, use [`Constrained`](compose-schemas.md#bound-what-a-source-may-contribute).
 
 !!! warning "This is a visibility bound, not a security control"
 
@@ -152,6 +153,19 @@ The pin matters when the file holds `db.password` too, because an existing key i
 where it already is. The pinned write leaves that old copy in the file, so remove it yourself.
 
 A write you pin to the file isn't passing over anything, so it isn't refused for holding a permitted key.
+
+## A section with hidden keys can't be replaced or removed whole
+
+Setting `db` to a new map, or removing `db`, would also delete the `db.password` a filter
+is hiding, and you would never see it go. `Apply` returns `ErrInvalidTarget` and writes
+nothing. The error names the section and not the keys hidden in it.
+
+Set or remove the visible keys one by one instead:
+
+```go
+store.Apply(ctx, config.Set("db", map[string]any{"host": "x"})) // ErrInvalidTarget
+store.Apply(ctx, config.Set("db.host", "x"))                    // fine; db.password stays
+```
 
 ## Capabilities pass through
 

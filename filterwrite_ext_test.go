@@ -2,6 +2,7 @@ package config_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"gitlab.com/phpboyscout/go/errors"
@@ -163,7 +164,7 @@ func TestFiltered_AnAllowListTakesTheKeysItShows(t *testing.T) {
 
 	fsys := filteredFiles(t)
 	store := guardStore(t, config.WithBackend(
-		config.Filtered(config.NewFileBackend(fsys, "top.yaml"), config.Allow("db.host"))))
+		config.Filtered(config.NewFileBackend(fsys, "top.yaml"), config.Allow("db.*"))))
 
 	if _, err := store.Apply(context.Background(), config.Set("db", map[string]any{"host": "h2"})); err != nil {
 		t.Errorf("Set of a section holding only a permitted key: %v", err)
@@ -171,5 +172,109 @@ func TestFiltered_AnAllowListTakesTheKeysItShows(t *testing.T) {
 
 	if _, err := store.Apply(context.Background(), config.Remove("db")); err != nil {
 		t.Errorf("Remove of a section the store shows: %v", err)
+	}
+}
+
+func TestFiltered_ASectionHidingKeysIsNotReplacedOrRemoved(t *testing.T) {
+	t.Parallel()
+
+	plain := func(o config.StoreOption) config.StoreOption { return o }
+	nested := func(o config.StoreOption) config.StoreOption {
+		return config.WithBackend(config.Nested(guardStore(t, o), "inner", config.NestedPromotable))
+	}
+	host := map[string]any{"host": "x"}
+
+	for name, tt := range map[string]struct {
+		change config.Change
+		wrap   func(config.StoreOption) config.StoreOption
+	}{
+		"replaced":                   {config.Set("db", host), plain},
+		"replaced, in caps":          {config.Set("DB", host), plain},
+		"replaced by a scalar":       {config.Set("db", "x"), plain},
+		"replaced, pinned":           {config.Set("db", host, config.To("top.yaml")), plain},
+		"removed":                    {config.Remove("db"), plain},
+		"replaced in a nested store": {config.Set("db", host, config.To("top.yaml")), nested},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fsys := filteredFiles(t)
+			store := guardStore(t, tt.wrap(denied(fsys)))
+
+			_, err := store.Apply(context.Background(), tt.change)
+			if !errors.Is(err, config.ErrInvalidTarget) {
+				t.Fatalf("Apply() err = %v, want ErrInvalidTarget", err)
+			}
+
+			if strings.Contains(strings.ToLower(err.Error()), "password") {
+				t.Errorf("the error names the hidden key: %v", err)
+			}
+
+			if got := body(t, fsys, "top.yaml"); got != filteredBody {
+				t.Errorf("the file is now %q", got)
+			}
+		})
+	}
+}
+
+func TestFiltered_ASectionHeldEntirelyOutOfSightIsKept(t *testing.T) {
+	t.Parallel()
+
+	fsys := filteredFiles(t)
+	store := guardStore(t, config.WithBackend(config.Filtered(
+		config.NewFileBackend(fsys, "top.yaml"), config.Deny("db.password", "db.host"))))
+
+	_, err := store.Apply(context.Background(), config.Set("db", map[string]any{"name": "x"}))
+	if !errors.Is(err, config.ErrInvalidTarget) {
+		t.Fatalf("Apply() err = %v, want ErrInvalidTarget", err)
+	}
+
+	if got := body(t, fsys, "top.yaml"); got != filteredBody {
+		t.Errorf("the file is now %q", got)
+	}
+}
+
+func TestFiltered_VisibleKeysBesideAHiddenOneStayWritable(t *testing.T) {
+	t.Parallel()
+
+	fsys := filteredFiles(t)
+	store := guardStore(t, denied(fsys))
+
+	for _, change := range []config.Change{
+		config.Set("db.host", "x"),
+		config.Set("db.replica", map[string]any{"host": "y"}),
+		config.Remove("db.replica"),
+		config.Remove("db.host"),
+	} {
+		if _, err := store.Apply(context.Background(), change); err != nil {
+			t.Fatalf("%s: %v", change.Path, err)
+		}
+	}
+
+	if got, want := body(t, fsys, "top.yaml"), "db:\n  password: p\nport: 1\n"; got != want {
+		t.Errorf("the file is %q, want %q", got, want)
+	}
+}
+
+func TestFiltered_AKeyHiddenInOneDocumentLeavesTheOthersWritable(t *testing.T) {
+	t.Parallel()
+
+	fsys := filteredFiles(t)
+	if err := fsys.WriteFile("top.yaml", []byte("db:\n  password: p\n---\ndb:\n  host: h\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	store := guardStore(t, denied(fsys))
+	section := map[string]any{"host": "x"}
+
+	if _, err := store.Apply(context.Background(), config.Set("db", section, config.ToDocument("top.yaml", 1))); err != nil {
+		t.Fatal(err)
+	}
+
+	if got, want := body(t, fsys, "top.yaml"), "db:\n  password: p\n---\ndb:\n  host: x\n"; got != want {
+		t.Errorf("the file is %q, want %q", got, want)
+	}
+
+	_, err := store.Apply(context.Background(), config.Set("db", section, config.ToDocument("top.yaml", 0)))
+	if !errors.Is(err, config.ErrInvalidTarget) {
+		t.Errorf("Apply() err = %v, want ErrInvalidTarget", err)
 	}
 }
