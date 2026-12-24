@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"io/fs"
+	"slices"
 	"time"
 
 	"gitlab.com/phpboyscout/go/errors"
@@ -304,6 +305,12 @@ func (b *editingBackend) Prepare(ctx context.Context, edits []Edit) (Pending, er
 	// would pass Verify while already in the staged content.
 	if sha256.Sum256(original) != baseline {
 		return nil, fmt.Errorf("%w: %s", ErrConflict, b.path)
+	}
+
+	if !existed && !slices.ContainsFunc(edits, func(e Edit) bool { return !e.Remove }) {
+		return &nothingToRemove{&filePending{&filePendingRef{&filePendingState{
+			backend: b.codecBackend, fingerprint: baseline,
+		}}}}, nil
 	}
 
 	staged, err := b.edit.Apply(b.path, original, edits)

@@ -156,6 +156,16 @@ type filePendingState struct {
 
 func (p *filePending) Layers() []Layer { return p.layers }
 
+// nothingToRemove is a removal from a file that isn't there. It is checked for a
+// conflict like any write, but creates nothing.
+type nothingToRemove struct{ *filePending }
+
+func (nothingToRemove) Commit(ctx context.Context) error { return ctx.Err() }
+
+func (nothingToRemove) Rollback(context.Context) error { return nil }
+
+func (nothingToRemove) Discard(context.Context) error { return nil }
+
 // Verify re-reads the source and compares it with what Prepare saw.
 //
 // This is the defence against a change landing between routing and commit —

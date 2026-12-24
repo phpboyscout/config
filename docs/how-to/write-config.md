@@ -287,6 +287,8 @@ server:
   port: 9090
 ```
 
+Only a `Set` creates a file. Removing a key from one that isn't there does nothing.
+
 ## Comments survive
 
 Writing does not serialise the merged view over the top of your file. Each target document
