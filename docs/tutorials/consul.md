@@ -16,7 +16,7 @@ program after each step.
 
 ## Prerequisites
 
-- Go 1.27.1 or newer.
+- Go 1.27.5 or newer.
 - The [Consul binary](https://developer.hashicorp.com/consul/install) on your `PATH`.
 
 ## 1. Start Consul

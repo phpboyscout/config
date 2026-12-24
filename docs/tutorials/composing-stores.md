@@ -15,7 +15,7 @@ project store that carries a global store's layers as its own, with provenance i
 across the join. You'll also have promoted a setting up into the shared config, bounded what
 the shared config is allowed to contribute, and pushed a runtime override above the lot.
 
-**Time:** about twenty minutes. **You need:** Go 1.27.1 or newer. Nothing else.
+**Time:** about twenty minutes. **You need:** Go 1.27.5 or newer. Nothing else.
 
 Do [Layer defaults, a file, the environment and flags](layering.md) first if you have not.
 This builds directly on precedence and routed writes.

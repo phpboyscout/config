@@ -311,9 +311,5 @@ does not apply to them.
 
 ## Where this is specified
 
-[config spec 0012](https://gitlab.com/phpboyscout/go/config/-/wikis/specs/0012-adapter-connection-ladder)
-decides the config side. It implements
-[org spec 0003](https://gitlab.com/phpboyscout/org/-/wikis/specs/0003-provider-client-modules),
-which defines the provider client modules, over
-[org spec 0002](https://gitlab.com/phpboyscout/org/-/wikis/specs/0002-adapter-connection-lifecycle),
-which settles the connection lifecycle for the whole toolkit.
+[Spec 0012](https://gitlab.com/phpboyscout/go/config/-/wikis/specs/0012-adapter-connection-ladder) in
+this project's wiki records these decisions for the config adapters.

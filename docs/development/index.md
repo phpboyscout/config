@@ -15,7 +15,7 @@ authors: [Matt Cockayne <matt@phpboyscout.uk>]
 
 ### Prerequisites
 
-- **Go 1.27.1 or later.** The module's `go.mod` requires it.
+- **Go 1.27.5 or later.** The module's `go.mod` requires it.
 - **[just](https://just.systems/)**, the task runner. `just --list` shows everything.
 - **golangci-lint.** The linter is part of the definition of done, not an optional pass.
 - **mockery**, only needed if you change an interface.

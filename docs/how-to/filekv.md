@@ -30,29 +30,58 @@ for the shape rather than for any one of them:
 go get gitlab.com/phpboyscout/go/config-filekv
 ```
 
+To try it without a real mount, make a folder that looks like one:
+
+```bash
+mkdir -p mount
+printf 'db.internal' > mount/database.host
+printf '5432' > mount/database.port
+printf 'debug' > mount/log.level
+```
+
+Then read it, with a file and the environment above it:
+
 ```go
+package main
+
 import (
+	"context"
+	"fmt"
+	"log"
+
 	"gitlab.com/phpboyscout/go/config"
 	configfilekv "gitlab.com/phpboyscout/go/config-filekv"
 )
 
-backend, err := configfilekv.New(config.OS(), "/etc/config")
-if err != nil {
-	return err
-}
+func main() {
+	backend, err := configfilekv.New(config.OS(), "mount")
+	if err != nil {
+		log.Fatal(err)
+	}
 
-store, err := config.NewStore(ctx,
-	config.WithBackend(backend),               // the mount, lowest
-	config.WithFiles(config.OS(), "app.yaml"), // ordinary settings
-	config.WithEnv("MYAPP"),                   // overrides
-)
-if err != nil {
-	return err
-}
+	store, err := config.NewStore(context.Background(),
+		config.WithBackend(backend),               // the directory, lowest
+		config.WithFiles(config.OS(), "app.yaml"), // ordinary settings
+		config.WithEnv("MYAPP"),                   // overrides
+	)
+	if err != nil {
+		log.Fatal(err)
+	}
 
-host := store.View().GetString("database.host") // "db.internal"
-port := store.View().GetInt("database.port")    // 5432
+	view := store.View()
+	fmt.Println(view.GetString("database.host"), view.GetInt("database.port"), view.GetString("log.level"))
+}
 ```
+
+```bash
+go run .
+# db.internal 5432 debug
+MYAPP_LOG_LEVEL=info go run .
+# db.internal 5432 info
+```
+
+`app.yaml` doesn't have to exist: a file that isn't there adds nothing. In a real program, put the mount
+path from the table where this has `mount`.
 
 ## Point it at the directory
 

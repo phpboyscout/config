@@ -16,8 +16,8 @@ job to do, the [how-to guides](../how-to/index.md) are the shorter route.
 
 | Tutorial | What you build | What you need |
 |---|---|---|
-| [Getting started](getting-started.md) | A program that loads a YAML file, reads typed values, explains where each came from, writes one back with comments intact, and reacts to an edit made outside the process. | Go 1.27.1 or newer. Nothing else. |
-| [Layer defaults, a file, the environment and flags](layering.md) | The full precedence chain a real service uses: four layers at once, provenance across all of them, and a write that routing sends to the only layer that can take it. | Go 1.27.1 or newer. Nothing else. |
+| [Getting started](getting-started.md) | A program that loads a YAML file, reads typed values, explains where each came from, writes one back with comments intact, and reacts to an edit made outside the process. | Go 1.27.5 or newer. Nothing else. |
+| [Layer defaults, a file, the environment and flags](layering.md) | The full precedence chain a real service uses: four layers at once, provenance across all of them, and a write that routing sends to the only layer that can take it. | Go 1.27.5 or newer. Nothing else. |
 
 **Do these two in order.** Between them they introduce every concept the rest of the
 documentation assumes: layers, precedence, provenance, routed writes, shadowing and
@@ -31,9 +31,9 @@ system. Each behaves identically once it is in place.
 
 | Tutorial | What you build | What you need |
 |---|---|---|
-| [Ship defaults inside the binary](embedded-defaults.md) | Defaults as a real YAML file compiled into the binary with `embed.FS` and `config-iofs`, an operator's file over the top, and the routing consequence of a layer that cannot be written to. | Go 1.27.1 or newer. Nothing else. |
-| [Compose a project config over a global one](composing-stores.md) | One store carried as a layer of another, a setting promoted deliberately into the shared config, a filter bounding what the inner store contributes, and a runtime override above the lot. | Go 1.27.1 or newer. Nothing else. |
-| [Configure a service from Consul](consul.md) | The same store with HashiCorp Consul as an ordinary layer: precedence, provenance, native watch and compare-and-swap writes through a remote key-value system. | Go 1.27.1 or newer, plus a local Consul agent. |
+| [Ship defaults inside the binary](embedded-defaults.md) | Defaults as a real YAML file compiled into the binary with `embed.FS` and `config-iofs`, an operator's file over the top, and the routing consequence of a layer that cannot be written to. | Go 1.27.5 or newer. Nothing else. |
+| [Compose a project config over a global one](composing-stores.md) | One store carried as a layer of another, a setting promoted deliberately into the shared config, a filter bounding what the inner store contributes, and a runtime override above the lot. | Go 1.27.5 or newer. Nothing else. |
+| [Configure a service from Consul](consul.md) | The same store with HashiCorp Consul as an ordinary layer: precedence, provenance, native watch and compare-and-swap writes through a remote key-value system. | Go 1.27.5 or newer, plus a local Consul agent. |
 
 Take them in any order; none depends on the others. **Consul** is the one to read if you
 are evaluating a remote backend at all. The remote adapters in the family follow the

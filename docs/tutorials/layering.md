@@ -13,7 +13,7 @@ be able to ask it which one supplied any given value, and why.
 
 You'll also write a value back, and watch the store refuse to put it somewhere useless.
 
-**Time:** about twenty minutes. **You need:** Go 1.27.1 or newer. Nothing else: no
+**Time:** about twenty minutes. **You need:** Go 1.27.5 or newer. Nothing else: no
 services, and no network after the first `go get`.
 
 If you have not built a store before, do [Getting started](getting-started.md) first. This

@@ -15,7 +15,7 @@ Each step builds on the last, and you run the program after every one.
 
 ## Prerequisites
 
-- Go 1.27.1 or newer.
+- Go 1.27.5 or newer.
 
 ## 1. Create a module
 
@@ -225,7 +225,7 @@ Now run it again with the environment set:
 
 ```bash
 CFGDEMO_SERVER_PORT=3000 go run .
-# set server.port → config.yaml, shadowed by env:CFGDEMO_SERVER_PORT
+# set server.port → config.yaml — shadowed by env:CFGDEMO_SERVER_PORT
 # port: 3000
 ```
 

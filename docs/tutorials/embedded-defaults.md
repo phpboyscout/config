@@ -14,7 +14,7 @@ to write to a layer that physically cannot accept a write. That last part is wor
 By the end you'll have a program that runs correctly with no configuration on disk at all,
 and that knows where a change is allowed to land.
 
-**Time:** about fifteen minutes. **You need:** Go 1.27.1 or newer. Nothing else.
+**Time:** about fifteen minutes. **You need:** Go 1.27.5 or newer. Nothing else.
 
 This assumes you've built a layered store before. [Layer defaults, a file, the environment
 and flags](layering.md) is the one to do first.
