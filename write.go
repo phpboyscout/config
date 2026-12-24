@@ -6,7 +6,10 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"gitlab.com/phpboyscout/go/errors"
 )
@@ -298,7 +301,9 @@ func (p *filePending) Commit(ctx context.Context) error {
 }
 
 func (p *filePending) writeTemp() error {
-	if dir := filepath.Dir(p.target); dir != "" && dir != "." {
+	// Not filepath.Dir, which would take a ".." after a linked directory from
+	// the text and create a directory nobody named.
+	if dir, _ := filepath.Split(p.target); dir != "" {
 		if err := p.backend.fs.MkdirAll(dir, configDirMode); err != nil {
 			return fmt.Errorf("config: preparing %s: %w", dir, err)
 		}
@@ -389,6 +394,9 @@ func stagingPath(target string) string {
 	return target + "." + rand.Text() + ".yamldoc-tmp"
 }
 
+// maxLinks bounds a walk that may be going round a loop, at Linux's own limit.
+const maxLinks = 40
+
 // resolveTarget follows a symlink to the file it points at.
 //
 // Committing is a rename over the target path, and rename replaces the link
@@ -403,27 +411,88 @@ func resolveTarget(filesystem FS, path string) string {
 		return path
 	}
 
-	seen := map[string]bool{}
 	current := path
 
-	for range 16 {
-		if seen[current] {
-			return path
-		}
-
-		seen[current] = true
-
+	for range maxLinks {
 		dest, err := reader.Readlink(current)
 		if err != nil {
 			return current
 		}
 
-		if !filepath.IsAbs(dest) {
-			dest = filepath.Join(filepath.Dir(current), dest)
+		dir, file := filepath.Split(current)
+		target := linkedFrom(dir, dest)
+
+		if climbs(target) {
+			// Read again from where the link really is. A filesystem that can't
+			// name that place has answered for the path as it was asked.
+			real := followDirs(reader, dir)
+			if again, err := reader.Readlink(filepath.Join(real, file)); err == nil {
+				dir, file = filepath.Split(linkedFrom(real, again))
+				target = filepath.Join(followDirs(reader, dir), file)
+			}
 		}
 
-		current = dest
+		current = filepath.Clean(target)
 	}
 
-	return current
+	return path
+}
+
+// linkedFrom leaves any ".." in place, which filepath.Join would take from the text.
+func linkedFrom(dir, dest string) string {
+	if dir == "" || filepath.IsAbs(dest) {
+		return dest
+	}
+
+	return dir + string(filepath.Separator) + dest
+}
+
+func climbs(path string) bool {
+	return slices.Contains(strings.Split(filepath.ToSlash(path), "/"), "..")
+}
+
+// followDirs follows every link in a directory's path. The system takes ".."
+// from where a linked directory really is, and the text can name another place.
+func followDirs(reader LinkReader, dir string) string {
+	resolved, pending := splitPath(dir)
+
+	for links := 0; len(pending) > 0; {
+		next := filepath.Join(resolved, pending[0])
+		pending = pending[1:]
+
+		dest, err := reader.Readlink(next)
+		if err != nil {
+			resolved = next
+
+			continue
+		}
+
+		if links++; links > maxLinks {
+			return dir
+		}
+
+		root, parts := splitPath(dest)
+		if root != "" {
+			resolved = root
+		}
+
+		pending = append(parts, pending...)
+	}
+
+	return resolved
+}
+
+// splitPath separates a path's root, empty for a relative path, from the names
+// after it.
+func splitPath(path string) (string, []string) {
+	volume := filepath.VolumeName(path)
+	rest := path[len(volume):]
+	root := volume
+
+	if rest != "" && os.IsPathSeparator(rest[0]) {
+		root += string(filepath.Separator)
+	}
+
+	return root, slices.DeleteFunc(strings.Split(filepath.ToSlash(rest), "/"),
+		func(part string) bool { return part == "" || part == "." })
 }

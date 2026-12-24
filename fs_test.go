@@ -358,3 +358,129 @@ func namesOf(entries []fs.DirEntry) []string {
 
 	return out
 }
+
+func TestResolveTarget_GivesUpOnALoop(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	path := filepath.Join(root, "a.yaml")
+
+	// Three links, so that the limit isn't reached back at the start.
+	for link, dest := range map[string]string{"a.yaml": "b.yaml", "b.yaml": "c.yaml", "c.yaml": "a.yaml"} {
+		if err := os.Symlink(dest, filepath.Join(root, link)); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+	}
+
+	if got := resolveTarget(OS(), path); got != path {
+		t.Errorf("resolveTarget() = %q, want the path as given", got)
+	}
+}
+
+func TestResolveTarget_LeavesAPathThatIsNotALinkAlone(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	mustSucceed(t, os.Mkdir(filepath.Join(root, "real"), 0o700))
+	mustSucceed(t, os.WriteFile(filepath.Join(root, "real", "app.yaml"), nil, 0o600))
+
+	if err := os.Symlink("real", filepath.Join(root, "linked")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+
+	path := filepath.Join(root, "linked", "app.yaml")
+	if got := resolveTarget(OS(), path); got != path {
+		t.Errorf("resolveTarget() = %q, want the path as given", got)
+	}
+}
+
+// unnamedFS can't name where the directory "conf" is linked to, as a base path
+// can't when the directory is linked from outside it.
+type unnamedFS struct {
+	FS
+
+	conf string
+}
+
+func (f unnamedFS) Readlink(name string) (string, error) {
+	if name == f.conf {
+		return "(outside)", nil
+	}
+
+	return os.Readlink(name)
+}
+
+func TestResolveTarget_ThroughALinkedDirectory(t *testing.T) {
+	t.Parallel()
+
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	mustSucceed(t, err)
+	mustSucceed(t, os.MkdirAll(filepath.Join(root, "far", "conf", "sub"), 0o700))
+
+	deep := strings.Repeat("d/", maxLinks+1)
+	mustSucceed(t, os.MkdirAll(filepath.Join(root, "far", "conf", deep), 0o700))
+
+	for link, dest := range map[string]string{
+		"conf":                    "far/conf",
+		"far/conf/beside":         "real.yaml",
+		"far/conf/above":          "../real.yaml",
+		"far/conf/sub/back":       "../real.yaml",
+		"through":                 "conf/../real.yaml",
+		"far/conf/" + deep + "up": "../real.yaml",
+		"absolute":                filepath.Join(root, "far", "conf"),
+		"loop":                    "loop",
+		"stuck":                   "loop/../real.yaml",
+	} {
+		if err := os.Symlink(dest, filepath.Join(root, link)); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+	}
+
+	unnamed := unnamedFS{FS: OS(), conf: filepath.Join(root, "conf")}
+
+	for _, tt := range []struct {
+		fs         FS
+		path, want string
+	}{
+		{OS(), "conf/beside", "conf/real.yaml"},
+		{OS(), "conf/above", "far/real.yaml"},
+		{OS(), "conf/sub/back", "far/conf/real.yaml"},
+		{OS(), "through", "far/real.yaml"},
+		{OS(), "conf/" + deep + "up", "far/conf/" + deep + "../real.yaml"},
+		{OS(), "absolute/above", "far/real.yaml"},
+		{OS(), "stuck", "real.yaml"},
+		{unnamed, "conf/beside", "conf/real.yaml"},
+		{unnamed, "conf/sub/back", "conf/real.yaml"},
+	} {
+		if got := resolveTarget(tt.fs, filepath.Join(root, tt.path)); got != filepath.Join(root, tt.want) {
+			t.Errorf("%T: %s leads to %q, want %q", tt.fs, tt.path, got, tt.want)
+		}
+	}
+}
+
+func TestResolveTarget_CountsLinksAndNotDirectories(t *testing.T) {
+	t.Parallel()
+
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	mustSucceed(t, err)
+
+	deep := filepath.Join(root, strings.Repeat("d/", maxLinks+1))
+	mustSucceed(t, os.MkdirAll(deep, 0o700))
+
+	path := filepath.Join(deep, "app.yaml")
+	if err := os.Symlink("real.yaml", path); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+
+	if got, want := resolveTarget(OS(), path), filepath.Join(deep, "real.yaml"); got != want {
+		t.Errorf("resolveTarget() = %q, want %q", got, want)
+	}
+}
+
+func mustSucceed(t *testing.T, err error) {
+	t.Helper()
+
+	if err != nil {
+		t.Fatal(err)
+	}
+}
