@@ -28,8 +28,13 @@ type watchReloader struct {
 	stopped  bool
 }
 
-// changed reloads now, and always reports a failure.
+// changed reloads now, and always reports a failure. It does neither once the
+// watch's context has ended: a shutdown would look like a rejected reload.
 func (r *watchReloader) changed() {
+	if r.ctx.Err() != nil {
+		return
+	}
+
 	r.mu.Lock()
 	r.wait = firstReloadRetry
 	r.reported = ""

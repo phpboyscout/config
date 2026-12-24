@@ -313,3 +313,30 @@ func TestWatch_ANewChangeStartsTheRetriesAgain(t *testing.T) {
 		assert.Equal(t, 6, w.source.loaded(), "and at 7, 15 and 31, with none left from before")
 	})
 }
+
+func TestWatch_AChangeStillSettlingWhenItsContextEndsIsNotAnError(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		source, watcher := &flaky{value: "old"}, &manualWatcher{}
+
+		store, err := config.NewStore(t.Context(), config.WithBackend(source))
+		require.NoError(t, err)
+		store.OnReloadError(func(err error) { t.Errorf("reported %v", err) })
+
+		ctx, cancel := context.WithCancel(t.Context())
+
+		stop, err := store.Watch(ctx, config.WithWatcher(watcher), config.WithSettleInterval(time.Second))
+		require.NoError(t, err)
+
+		defer stop()
+
+		after(time.Minute)
+		watcher.fire()
+		cancel()
+		source.set("old", context.Canceled)
+		after(time.Minute)
+
+		assert.Equal(t, 2, source.loaded(), "the first load and the check when watching starts")
+	})
+}
