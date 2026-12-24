@@ -75,6 +75,22 @@ layout on the way past.
 Quoting hundreds of such strings in one write is slow: 400 take about a second, and the time
 grows faster than their number. Other strings aren't affected.
 
+### Part of an inherited section cannot be changed
+
+Where a YAML mapping takes a section from a merge key (`<<: *base`), setting one key inside that
+section is refused with [`ErrInvalidTarget`](errors.md#errinvalidtarget). YAML replaces the whole
+section when you name it again, so the other keys in it would vanish. Set the section as a whole,
+or change it where it's defined. Overriding a single inherited value works.
+
+Removing something that only the merge key brings in is refused too, because there is nothing there
+to remove. *Deliberate:* before, both reported success.
+
+### A key that loads as another type answers to two names
+
+YAML reads the key `0b11` as the number 3, so `v.0b11.a` in a file loads as `v.3.a`. Setting `v.3.a`
+changes the value and leaves the key alone. Setting `v.0b11.a` asks for the string, so the key is put in
+quotes, and everything else under it moves from `v.3` to `v.0b11`. Use the name that `Keys` lists.
+
 ### Key casing is not preserved for new keys
 
 A key this module creates is written lower-cased, because keys are lower-cased on the way

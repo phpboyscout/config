@@ -141,6 +141,31 @@ func TestApply_LeavesAKeyThatIsAlreadyAString(t *testing.T) {
 	}
 }
 
+func TestYAMLCodec_QuotesInTheDocumentAndUnderTheKeysItWrote(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		body, want string
+		edit       config.Edit
+	}{
+		"a second document": {
+			"a: 1\n---\na: 1\n", "a: 1\n---\na: \"1_000\"\n",
+			config.Edit{Path: "a", Value: "1_000", Document: 1},
+		},
+		"keys spelt in another case": {
+			"Server:\n  When: x\n", "Server:\n  When: \"2022-06-28\"\n",
+			config.Edit{Path: "server.when", Value: "2022-06-28"},
+		},
+	} {
+		got, err := config.YAMLCodec{}.Apply("app.yaml", []byte(tc.body), []config.Edit{tc.edit})
+		must(t, err)
+
+		if string(got) != tc.want {
+			t.Errorf("%s: the file is %q, want %q", name, got, tc.want)
+		}
+	}
+}
+
 func TestYAMLCodec_RefusesADocumentThatIsNotThere(t *testing.T) {
 	t.Parallel()
 

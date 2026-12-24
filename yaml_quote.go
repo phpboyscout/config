@@ -83,23 +83,25 @@ func misreadAlong(root yamldoc.Node, path string, keys keyCase) ([]misreadString
 
 	node := root
 
-	for _, seg := range keys.split(path) {
+	for depth, seg := range keys.split(path) {
 		entries, err := node.Entries()
 		if err != nil {
 			return nil, err
 		}
 
-		i := slices.IndexFunc(entries, func(entry yamldoc.Entry) bool {
-			key, err := entry.Key.String()
-
-			return err == nil && keys.key(key) == seg
-		})
+		i := findEntry(entries, seg, keys, depth == 0)
 		if i < 0 {
 			return found, nil
 		}
 
-		if found, steps, err = misreadKey(found, entries[i], steps); err != nil {
+		var misread []misreadString
+		if misread, steps, err = misreadKey(found, entries[i], steps); err != nil {
 			return nil, err
+		}
+
+		// A key that already loads under this name keeps its spelling.
+		if name, ok := loadedName(entries[i].Key, depth == 0); !ok || keys.key(name) != seg {
+			found = misread
 		}
 
 		node = entries[i].Value

@@ -184,7 +184,7 @@ func applyOne(tx *yamldoc.Transaction, path string, edit Edit) error {
 	}
 
 	if !edit.Remove {
-		if err := setPath(tx, root, edit.Path, edit.Value, keyCaseOf(edit.CaseSensitive)); err != nil {
+		if err := setPath(tx, root, edit); err != nil {
 			return fmt.Errorf("config: setting %s in %s: %w", edit.Path, path, err)
 		}
 
@@ -195,7 +195,7 @@ func applyOne(tx *yamldoc.Transaction, path string, edit Edit) error {
 		return nil
 	}
 
-	if err := removePath(tx, root, edit.Path, keyCaseOf(edit.CaseSensitive)); err != nil {
+	if err := removePath(tx, root, edit); err != nil {
 		return fmt.Errorf("config: removing %s from %s: %w", edit.Path, path, err)
 	}
 
@@ -222,62 +222,78 @@ func workingRoot(tx *yamldoc.Transaction, path string, document int) (yamldoc.No
 	return docs[document].Root()
 }
 
-// setPath writes value at a dotted path under root, creating missing mapping
+// setPath writes an edit's value at its path under root, creating missing mapping
 // ancestors, each addressed in the spelling the document already uses.
-func setPath(tx *yamldoc.Transaction, root yamldoc.Node, path string, value any, keys keyCase) error {
-	segs := keys.split(path)
-	if segs == nil {
-		return fmt.Errorf("%w: %q", ErrInvalidTarget, path)
+func setPath(tx *yamldoc.Transaction, root yamldoc.Node, edit Edit) error {
+	container, step, missing, err := walk(root, edit)
+	if err != nil {
+		return err
 	}
 
-	container := root
-
-	for i, seg := range segs[:len(segs)-1] {
-		child, err := container.Get(documentStep(container, seg, keys))
-		if errors.Is(err, yamldoc.ErrNotFound) {
-			nested, err := nestedMapping(segs[i+1:], value)
-			if err != nil {
-				return err
-			}
-
-			return tx.Set(container, documentStep(container, seg, keys), nested)
-		}
-
-		if err != nil {
-			return err
-		}
-
-		container = child
+	if len(missing) == 0 {
+		return tx.Set(container, step, edit.Value)
 	}
 
-	return tx.Set(container, documentStep(container, segs[len(segs)-1], keys), value)
+	segs := keyCaseOf(edit.CaseSensitive).split(edit.Path)
+	if err := refuseInherited(tx, container, edit, segs[:len(segs)-len(missing)]); err != nil {
+		return err
+	}
+
+	nested, err := nestedMapping(missing, edit.Value)
+	if err != nil {
+		return err
+	}
+
+	return tx.Set(container, step, nested)
 }
 
-// removePath removes the entry at a dotted path under root. Removing something
+// removePath removes the entry at an edit's path under root. Removing something
 // already absent reaches the desired end state, so it is not worth failing a
 // batch over.
-func removePath(tx *yamldoc.Transaction, root yamldoc.Node, path string, keys keyCase) error {
-	segs := keys.split(path)
-	if segs == nil {
-		return fmt.Errorf("%w: %q", ErrInvalidTarget, path)
+func removePath(tx *yamldoc.Transaction, root yamldoc.Node, edit Edit) error {
+	container, step, _, err := walk(root, edit)
+	if err != nil {
+		return err
 	}
 
-	container := root
+	if _, err := container.Get(step); errors.Is(err, yamldoc.ErrNotFound) {
+		return refuseInherited(tx, container, edit, keyCaseOf(edit.CaseSensitive).split(edit.Path))
+	}
 
-	for _, seg := range segs[:len(segs)-1] {
-		child, err := container.Get(documentStep(container, seg, keys))
+	return tx.RemoveIfPresent(container, step)
+}
+
+// walk follows an edit's path as far as the document goes. It returns the last
+// container on the way, the step to take from it, and the segments beneath that step
+// when it leads nowhere yet.
+func walk(root yamldoc.Node, edit Edit) (container yamldoc.Node, step yamldoc.Step, missing []string, err error) {
+	keys := keyCaseOf(edit.CaseSensitive)
+
+	segs := keys.split(edit.Path)
+	if segs == nil {
+		return container, step, nil, fmt.Errorf("%w: %q", ErrInvalidTarget, edit.Path)
+	}
+
+	container = root
+
+	for i, seg := range segs {
+		if step, err = documentStep(container, seg, keys, i == 0); err != nil || i == len(segs)-1 {
+			break
+		}
+
+		child, err := container.Get(step)
 		if errors.Is(err, yamldoc.ErrNotFound) {
-			return nil
+			return container, step, segs[i+1:], nil
 		}
 
 		if err != nil {
-			return err
+			return container, step, nil, err
 		}
 
 		container = child
 	}
 
-	return tx.RemoveIfPresent(container, documentStep(container, segs[len(segs)-1], keys))
+	return container, step, nil, err
 }
 
 // nestedMapping wraps value in one mapping per remaining segment so a single
@@ -392,33 +408,4 @@ func preamble(original []byte) []byte {
 	}
 
 	return out
-}
-
-// documentStep addresses one segment of a config path in the spelling the
-// document already uses.
-//
-// Keys are matched case-insensitively everywhere else in the module, so a
-// caller may address server.port as Server.Port and routing will resolve it to
-// the layer that defines it. The document layer has no such rule: it matches
-// literally, so handing it the caller's spelling would write a second,
-// differently cased block beside the real one and leave the original value
-// untouched.
-//
-// The segment is therefore resolved against the keys actually present. A
-// segment that matches nothing is a key being created, and takes the module's
-// normalised form. In a case-sensitive Store only the key as spelled matches.
-func documentStep(container yamldoc.Node, seg string, keys keyCase) yamldoc.Step {
-	entries, err := container.Entries()
-	if err != nil {
-		return yamldoc.StringStep(seg)
-	}
-
-	for _, entry := range entries {
-		key, err := entry.Key.String()
-		if err == nil && keys.key(key) == seg {
-			return yamldoc.StringStep(key)
-		}
-	}
-
-	return yamldoc.StringStep(seg)
 }
