@@ -258,6 +258,12 @@ The polling watcher samples its baseline before `Watch` returns, so a change lan
 between the caller being told watching has started and the first tick cannot be absorbed
 into the baseline and lost.
 
+A source can also change after the store loaded it and before you called `Watch`. So starting
+a watch loads every source once more, and your observers hear about it only if something had
+changed, before `Watch` returns. If you call `Watch` from inside an observer, they hear about a
+second later instead. With a remote source that costs one extra read of it each time
+you call `Watch`.
+
 ## What this does not give you
 
 Each of these is a real edge:

@@ -262,7 +262,7 @@ func TestWatch_StopsRetryingWhenItsContextEnds(t *testing.T) {
 		cancel()
 		after(time.Hour)
 
-		assert.Equal(t, 2, source.loaded(), "the first load and the one the change caused")
+		assert.Equal(t, 3, source.loaded(), "the first load, the check when watching starts, and the one the change caused")
 	})
 }
 

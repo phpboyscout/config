@@ -1704,6 +1704,10 @@ func (s *store) respell(target Source, path string) string {
 // billed call declares a slower cadence, and an explicit [WithPollInterval]
 // still overrides it. A [WatchableBackend] may implement [PollIntervalHinter]
 // directly, just as a filesystem may.
+//
+// Starting a watch loads every source once more, to find a change made since the
+// last load. If there was one, observers hear of it before Watch returns, or about
+// a second later if Watch was called from inside an observer.
 func (s *Store) Watch(ctx context.Context, opts ...WatchOption) (stop func(), err error) {
 	return s.state().Watch(ctx, opts...)
 }
@@ -1762,7 +1766,7 @@ func (s *store) Watch(ctx context.Context, opts ...WatchOption) (stop func(), er
 			return nil, err
 		}
 
-		return s.trackWatch(func() { settle.stop(); reloads.stop(); stop(); release() })
+		return s.beginWatch(reloads.changed, func() { settle.stop(); reloads.stop(); stop(); release() })
 	}
 
 	stops, err := s.watchEach(watchCtx, cfg, watchable, onChange)
@@ -1773,7 +1777,7 @@ func (s *store) Watch(ctx context.Context, opts ...WatchOption) (stop func(), er
 		return nil, err
 	}
 
-	return s.trackWatch(func() { settle.stop(); reloads.stop(); stopAll(stops); release() })
+	return s.beginWatch(reloads.changed, func() { settle.stop(); reloads.stop(); stopAll(stops); release() })
 }
 
 // watchEach starts every backend's watch, stopping those already started if
@@ -1808,15 +1812,19 @@ func (s *store) watchEach(
 	return stops, nil
 }
 
-// trackWatch hands Close a watch's stop, refusing the watch if the Store
-// closed while it was being set up.
-func (s *store) trackWatch(stop func()) (func(), error) {
+// beginWatch hands Close a watch's stop, refusing the watch if the Store
+// closed while it was being set up. It then checks once, because a watch says
+// nothing of a change made between the last load and its own start. Waiting for
+// the settle interval first could land in the middle of a later change.
+func (s *store) beginWatch(check, stop func()) (func(), error) {
 	stopOnce, ok := s.life.track(stop)
 	if !ok {
 		stop()
 
 		return nil, ErrStoreClosed
 	}
+
+	check()
 
 	return stopOnce, nil
 }
