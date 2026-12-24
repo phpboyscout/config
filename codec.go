@@ -296,6 +296,12 @@ func (b *editingBackend) Prepare(ctx context.Context, edits []Edit) (Pending, er
 		baseline = sha256.Sum256(nil)
 	}
 
+	// Checked here as well as in Verify: an edit reverted between the two reads
+	// would pass Verify while already in the staged content.
+	if sha256.Sum256(original) != baseline {
+		return nil, fmt.Errorf("%w: %s", ErrConflict, b.path)
+	}
+
 	staged, err := b.edit.Apply(b.path, original, edits)
 	if err != nil {
 		return nil, err
