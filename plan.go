@@ -517,12 +517,30 @@ func shadowedAbove(values map[Source]map[string]any, order []Source, target Sour
 			continue
 		}
 
-		if _, ok := lookup(values[src], segs); ok {
+		if settles(values[src], segs) {
 			found = append(found, src)
 		}
 	}
 
 	return found
+}
+
+// settles reports whether a layer decides what a path reads as: by holding it, or
+// by holding something other than a map at one of its parents, which replaces
+// everything the layers below have there.
+func settles(values map[string]any, segs []string) bool {
+	for i := range segs {
+		value, ok := lookup(values, segs[:i+1])
+		if !ok {
+			return false
+		}
+
+		if _, isMap := asStringMap(value); !isMap {
+			return true
+		}
+	}
+
+	return true
 }
 
 // sensitiveDefiner returns the first sensitive source in the precedence order
