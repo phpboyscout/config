@@ -810,6 +810,12 @@ func (s *store) publish(loaded []backendLayers) *Snapshot {
 	return next
 }
 
+// published is what each backend contributed to the current configuration, read
+// without the lock.
+func (s *store) published() []backendLayers {
+	return s.Snapshot().state().loaded
+}
+
 // announced is the configuration observers last knew. The caller must hold the
 // lock, and ask before publishing.
 func (s *store) announced() *Snapshot {
@@ -946,15 +952,6 @@ func (s *store) pinOnlySources() map[Source]bool {
 			out[l.Source] = true
 		}
 	}
-
-	return out
-}
-
-// loadedBackends returns the backends this store was built from, for a nested
-// aggregate to reduce their capabilities into its own.
-func (s *store) loadedBackends() []Backend {
-	out := make([]Backend, 0, len(s.backends))
-	out = append(out, s.backends...)
 
 	return out
 }
@@ -1824,21 +1821,7 @@ func (s *store) watchEach(
 // trackWatch hands Close a watch's stop, refusing the watch if the Store
 // closed while it was being set up.
 func (s *store) trackWatch(stop func()) (func(), error) {
-	var once sync.Once
-
-	var untrack func()
-
-	stopOnce := func() {
-		once.Do(func() {
-			if untrack != nil {
-				untrack()
-			}
-
-			stop()
-		})
-	}
-
-	untrack, ok := s.life.track(stopOnce)
+	stopOnce, ok := s.life.track(stop)
 	if !ok {
 		stop()
 

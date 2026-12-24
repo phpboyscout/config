@@ -112,14 +112,16 @@ func (n *nested) pinOnlyLayers() bool { return n.promotable }
 // a plain layer taken for a sensitive one is a place the leak guard lets a
 // secret be written.
 //
+// It reads the inner store's snapshot, so that asking never waits for its lock.
+//
 // AtomicMultiKey is always false. A write spanning the outer store and an inner
 // one spans two stores; nothing can make that indivisible, so it is declared
 // rather than pretended.
 func (n *nested) Capabilities() Capabilities {
 	var caps Capabilities
 
-	for _, bl := range n.inner.loadedBackends() {
-		inner := bl.Capabilities()
+	for _, bl := range n.inner.published() {
+		inner := bl.backend.Capabilities()
 		caps.Sensitive = caps.Sensitive || inner.Sensitive
 		caps.NativeWatch = caps.NativeWatch || inner.NativeWatch
 		caps.PreservesComments = caps.PreservesComments || inner.PreservesComments
@@ -295,8 +297,8 @@ func nestedStores(b Backend) []*store {
 	}
 
 	out := []*store{inner}
-	for _, backend := range inner.backends {
-		out = append(out, nestedStores(backend)...)
+	for _, bl := range inner.published() {
+		out = append(out, nestedStores(bl.backend)...)
 	}
 
 	return out

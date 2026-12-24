@@ -22,8 +22,9 @@ type lifecycle struct {
 }
 
 // track records a watch's stop so Close can call it, returning false if the
-// Store closed while the watch was being set up.
-func (l *lifecycle) track(stop func()) (untrack func(), ok bool) {
+// Store closed while the watch was being set up. The stop it returns runs once,
+// whichever of Close and the caller gets there first.
+func (l *lifecycle) track(stop func()) (stopOnce func(), ok bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
@@ -37,13 +38,17 @@ func (l *lifecycle) track(stop func()) (untrack func(), ok bool) {
 
 	id := l.nextWatch
 	l.nextWatch++
-	l.watches[id] = stop
 
-	return func() {
+	stopOnce = sync.OnceFunc(func() {
 		l.mu.Lock()
 		delete(l.watches, id)
 		l.mu.Unlock()
-	}, true
+
+		stop()
+	})
+	l.watches[id] = stopOnce
+
+	return stopOnce, true
 }
 
 // WithCloser hands c to the Store, which closes it when the Store is closed.

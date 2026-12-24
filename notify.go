@@ -1,6 +1,7 @@
 package config
 
 import (
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -258,7 +259,7 @@ func (n *notifier) notify(snap *Snapshot) {
 		// already changed, and one component being unable to react is not a
 		// reason to withhold the change from the others — but it must not pass
 		// silently either.
-		n.dispatch(n.onObserveError, err)
+		n.dispatch(&n.onObserveError, err)
 	}
 }
 
@@ -268,7 +269,7 @@ func (n *notifier) notify(snap *Snapshot) {
 // nothing changed, so telling observers "configuration changed" would be a
 // lie — they would re-read values identical to the ones they already have.
 func (n *notifier) notifyError(err error) {
-	n.dispatch(n.onError, err)
+	n.dispatch(&n.onError, err)
 }
 
 // dispatch hands an error to every registered callback.
@@ -278,10 +279,9 @@ func (n *notifier) notifyError(err error) {
 // Written once because the two error channels differ in which list they read
 // and in nothing else — and a change to how errors are delivered, such as
 // recovering a panicking callback, has to reach both.
-func (n *notifier) dispatch(callbacks []func(error), err error) {
+func (n *notifier) dispatch(callbacks *[]func(error), err error) {
 	n.mu.Lock()
-	funcs := make([]func(error), len(callbacks))
-	copy(funcs, callbacks)
+	funcs := slices.Clone(*callbacks)
 	n.mu.Unlock()
 
 	for _, f := range funcs {
