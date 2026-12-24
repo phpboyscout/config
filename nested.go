@@ -450,6 +450,12 @@ func (n *nestedWritable) Prepare(ctx context.Context, edits []Edit) (Pending, er
 		staged = append(staged, p)
 	}
 
+	if err := n.inner.validatePromotion(staged, order); err != nil {
+		discardEach(ctx, staged)
+
+		return nil, fmt.Errorf("%s → %w", n.id, err)
+	}
+
 	return &nestedPending{&nestedPendingRef{&nestedPendingState{aggregate: n, staged: staged, ids: order, keys: keys}}}, nil
 }
 

@@ -806,6 +806,32 @@ func (s *store) announced() *Snapshot {
 	return s.current.Load()
 }
 
+// validatePromotion refuses a write staged by an outer store that this one would
+// refuse directly. The other backends count as last loaded, because that is what
+// [Store.adoptPromotion] publishes beside the write.
+func (s *store) validatePromotion(staged []Pending, ids []string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	candidate := slices.Clone(s.loaded)
+
+	for i, bl := range candidate {
+		at := slices.Index(ids, bl.backend.ID())
+		if at < 0 {
+			continue
+		}
+
+		written, err := s.newBackendLayers(bl.backend, staged[at].Layers())
+		if err != nil {
+			return err
+		}
+
+		candidate[i] = written
+	}
+
+	return s.validateChange(s.loaded, candidate)
+}
+
 // adoptPromotion publishes what an outer store has written through this one, by
 // backend ID. It returns nil if this store had moved on from version seen,
 // because the outer store hasn't read the rest of what is now published.

@@ -96,6 +96,10 @@ store.Apply(ctx,
 )
 ```
 
+The nested store's own schema applies as well. A promotion it would refuse directly fails with
+`ErrInvalidConfig` and nothing is written, because every other program using that store would
+otherwise fail to load it.
+
 `store.WritableTargets()` lists everything `To` will accept, including pin-only layers.
 It is the only way to discover them, since no unpinned plan will ever name one.
 
