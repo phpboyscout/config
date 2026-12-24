@@ -140,6 +140,8 @@ type filePending struct {
 	// points at when it is a symlink.
 	target   string
 	tempPath string
+	// batch is shared by every file one Apply writes.
+	batch *fileBatch
 }
 
 func (p *filePending) Layers() []Layer { return p.layers }
@@ -167,6 +169,57 @@ func (p *filePending) Verify(ctx context.Context) error {
 	return nil
 }
 
+// fileBatch records what one Apply has written so far, by content hash.
+type fileBatch struct {
+	written map[[32]byte]string
+}
+
+// shareBatch gives every file staged in pending, however nested, one batch.
+func shareBatch(pending map[string]Pending) {
+	batch := &fileBatch{written: map[[32]byte]string{}}
+
+	for _, p := range pending {
+		joinBatch(p, batch)
+	}
+}
+
+func joinBatch(p Pending, batch *fileBatch) {
+	switch staged := p.(type) {
+	case *filePending:
+		staged.batch = batch
+	case *nestedPending:
+		for _, inner := range staged.staged {
+			joinBatch(inner, batch)
+		}
+	}
+}
+
+// refuseSecondName refuses a file this batch has already written under another
+// name, because committing would replace that write. It compares content, since
+// paths cannot reveal every way two names reach one file.
+func (p *filePending) refuseSecondName() error {
+	if p.batch == nil || len(p.batch.written) == 0 {
+		return nil
+	}
+
+	current, _, err := p.backend.read()
+	if err != nil {
+		return err
+	}
+
+	sum := sha256.Sum256(current)
+	if sum == p.fingerprint {
+		return nil
+	}
+
+	if other, ok := p.batch.written[sum]; ok {
+		return fmt.Errorf("%w: %s and %s are the same file, so one Apply cannot write through both",
+			ErrInvalidTarget, other, p.backend.path)
+	}
+
+	return fmt.Errorf("%w: %s", ErrConflict, p.backend.path)
+}
+
 // Commit writes the staged content and moves it into place.
 //
 // Writing to a temporary file in the same directory and renaming means a
@@ -174,6 +227,10 @@ func (p *filePending) Verify(ctx context.Context) error {
 // either the old file or the new one rather than a truncated hybrid.
 func (p *filePending) Commit(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	if err := p.refuseSecondName(); err != nil {
 		return err
 	}
 
@@ -195,6 +252,10 @@ func (p *filePending) Commit(ctx context.Context) error {
 	// the first.
 	p.backend.loaded = sha256.Sum256(p.staged)
 	p.backend.loadedExist = true
+
+	if p.batch != nil {
+		p.batch.written[p.backend.loaded] = p.backend.path
+	}
 
 	return nil
 }

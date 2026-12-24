@@ -869,6 +869,8 @@ func (s *Store) apply(ctx context.Context, changes []Change) (*Snapshot, bool, e
 		return nil, false, err
 	}
 
+	shareBatch(pending)
+
 	if err := commitAll(ctx, pending, order); err != nil {
 		return nil, false, err
 	}

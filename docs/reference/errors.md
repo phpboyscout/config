@@ -111,6 +111,7 @@ One error value covering several "you cannot ask that of this" cases:
 | `Store.Apply`, `Store.Plan` with `To(…)` | The pinned name matches no writable source. |
 | A nested store's write path | The edit named a layer the aggregate does not carry. |
 | `NewStore`, `Store.AddLayer` | Two sources share an ID, so provenance could not tell them apart. |
+| `Store.Apply` | One write goes through two names for the same file, such as a file and a symbolic link to it. Nothing is written. Put both changes through one name. |
 | A write to a file | The edit's path is empty, or it addresses a later document of a file that does not exist yet. |
 
 `Store.WritableTargets()` lists exactly the names `To` accepts.
