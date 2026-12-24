@@ -83,6 +83,12 @@ is partly the old values and partly the new is worse than either of them, and wo
 refusing: it is a state no file on disk describes, so nobody can reason about it or
 reproduce it.
 
+Standing still must not mean staying behind. A watch reports a change once, so if the
+load it causes fails because a source was briefly out of reach, waiting for the next
+report could leave a rotated password unread until the next rotation. The Store retries
+that load until it succeeds. It doesn't retry content it has read and refused, since the
+same bytes would be refused again.
+
 Running on last-known-good is better than running on values the application has already
 said it cannot use. That is the whole argument, and it is why validation failure is
 treated identically to a parse failure.

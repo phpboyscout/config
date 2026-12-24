@@ -403,6 +403,16 @@ func (s *Store) Reload(ctx context.Context) error {
 }
 
 func (s *store) Reload(ctx context.Context) error {
+	err := s.tryReload(ctx)
+	if err != nil {
+		s.reportReload(err)
+	}
+
+	return err
+}
+
+// tryReload is Reload without telling anybody of a failure.
+func (s *store) tryReload(ctx context.Context) error {
 	// Reloading from an observer cascades exactly as writing does: the reload
 	// publishes, which notifies, which reloads again.
 	if s.notifier.insideObserver() {
@@ -410,16 +420,8 @@ func (s *store) Reload(ctx context.Context) error {
 	}
 
 	next, changed, err := s.reload(ctx)
-	if err != nil {
-		if !s.refusedAsClosed(err) {
-			s.notifier.notifyError(err)
-		}
-
+	if err != nil || !changed {
 		return err
-	}
-
-	if !changed {
-		return nil
 	}
 
 	// Notification happens outside the lock. An observer commonly reacts by
@@ -428,6 +430,16 @@ func (s *store) Reload(ctx context.Context) error {
 	s.notifier.notify(next)
 
 	return nil
+}
+
+// reportReload tells the OnReloadError callbacks, unless the Store itself
+// declined the reload.
+func (s *store) reportReload(err error) {
+	if errors.Is(err, ErrWriteFromObserver) || s.refusedAsClosed(err) {
+		return
+	}
+
+	s.notifier.notifyError(err)
 }
 
 // reload swaps in a new configuration under the lock, reporting whether
@@ -771,7 +783,9 @@ func (s *Store) OnObserverError(f func(error)) { s.state().OnObserverError(f) }
 
 func (s *store) OnObserverError(f func(error)) { s.notifier.addObserveErrorFunc(f) }
 
-// OnReloadError registers a callback for reloads that were rejected.
+// OnReloadError registers a callback for reloads that were rejected. While a
+// watch keeps retrying a failed reload, it hears of a failure only when the
+// error's text differs from the last.
 //
 // Rejections travel on their own channel because nothing changed: telling
 // observers "configuration changed" when it did not would have them re-read
@@ -1676,6 +1690,10 @@ func (s *store) respell(target Source, path string) string {
 // nothing: an application that believes it will hear about changes and never
 // does is worse off than one that knows it must restart.
 //
+// A reload that fails because a source could not be read is tried again until
+// one succeeds, a second later at first and then at up to a minute apart. A
+// source that was read and refused waits for its next change instead.
+//
 // The poll cadence honours a backend's own [PollIntervalHinter] when the caller
 // left the default: a backend polling a remote store where every check is a
 // billed call declares a slower cadence, and an explicit [WithPollInterval]
@@ -1713,11 +1731,11 @@ func (s *store) Watch(ctx context.Context, opts ...WatchOption) (stop func(), er
 	// exactly-once for a write is by construction rather than by timing. This
 	// window exists only because the filesystem reports that files changed and
 	// not that they changed together.
-	settle := newSettler(cfg.settle, func() {
-		// A watch event means the sources *may* have changed. Reload decides
-		// whether anything actually did, and only notifies observers if so.
-		_ = s.Reload(ctx)
-	})
+	//
+	// A watch event means the sources *may* have changed. The reload decides
+	// whether anything actually did, and only notifies observers if so.
+	reloads := &watchReloader{store: s, ctx: ctx}
+	settle := newSettler(cfg.settle, reloads.changed)
 
 	onChange := settle.trigger
 
@@ -1739,7 +1757,7 @@ func (s *store) Watch(ctx context.Context, opts ...WatchOption) (stop func(), er
 			return nil, err
 		}
 
-		return s.trackWatch(func() { settle.stop(); stop(); release() })
+		return s.trackWatch(func() { settle.stop(); reloads.stop(); stop(); release() })
 	}
 
 	stops, err := s.watchEach(watchCtx, cfg, watchable, onChange)
@@ -1750,7 +1768,7 @@ func (s *store) Watch(ctx context.Context, opts ...WatchOption) (stop func(), er
 		return nil, err
 	}
 
-	return s.trackWatch(func() { settle.stop(); stopAll(stops); release() })
+	return s.trackWatch(func() { settle.stop(); reloads.stop(); stopAll(stops); release() })
 }
 
 // watchEach starts every backend's watch, stopping those already started if

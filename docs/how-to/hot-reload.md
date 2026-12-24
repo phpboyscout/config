@@ -277,6 +277,17 @@ store.OnObserverError(func(err error) {
 })
 ```
 
+A watched change can arrive while a source can't be read: a sealed Vault, a timeout, a
+network that is down for a moment. The store keeps the old values and tries again by
+itself, after one second, then two, then four, and at most a minute apart, until a load
+succeeds or the watch ends. While it retries, `OnReloadError` hears of a failure again
+only when the error's text changes, so one outage doesn't fill your log. A source that
+was read and refused, because it doesn't parse or fails validation, isn't retried: mending
+it is a change, and the watch reports that.
+
+This covers reloads a watch starts. A `Reload` you call yourself returns its error and is
+yours to repeat.
+
 Announcing a rejection to observers would be misleading, since they would re-read values
 identical to the ones they already hold. With a schema attached, a candidate that fails
 validation is rejected the same way: the last known good configuration stays live and
