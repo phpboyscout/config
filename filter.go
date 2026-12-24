@@ -237,6 +237,8 @@ func (f *filtered) hasConstraint() bool { return innerHasConstraint(f.inner) }
 
 func (f *filtered) nestedStore() *store { return innerNestedStore(f.inner) }
 
+func (f *filtered) innerSources() []Source { return innerSources(f.inner) }
+
 // BindKeyCase forwards, then records the mode its patterns match in.
 func (f *filtered) BindKeyCase(caseSensitive bool) error {
 	if err := forwardKeyCase(f.inner, caseSensitive); err != nil {

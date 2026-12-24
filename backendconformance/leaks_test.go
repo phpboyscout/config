@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"maps"
 	"os"
 	"os/exec"
 	"slices"
@@ -117,7 +116,7 @@ func TestRun_FailsABackendThatPrintsAValue(t *testing.T) {
 		"nowhere":      nil,
 		"backend text": {"the loaded backend", "the backend after a write"},
 		"backend log":  {"the loaded backend", "the backend after a write"},
-		"backend ID":   {"the backend in Filtered", "the backend in Constrained"},
+		"backend ID":   {"the backend in Filtered", "the backend in Constrained", "the backend in Nested"},
 		"write":        {"a pending write", "a committed write"},
 
 		"write, once committed":    {"a committed write"},
@@ -147,23 +146,5 @@ func TestRun_FailsABackendThatPrintsAValue(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-// No backend can make Nested print a value, so its place in the case is checked
-// by name.
-func TestWrappers_CoverEachOne(t *testing.T) {
-	t.Parallel()
-
-	suite := Suite{NewBackend: func(_ *testing.T, seed map[string]any) (config.Backend, Control) {
-		w := writableSpy{spy: newSpy("spy")}
-		w.values = seed
-
-		return w, nil
-	}, Seed: map[string]any{"key": "seeded"}}
-
-	got := slices.Sorted(maps.Keys(suite.wrappers(t)))
-	if want := []string{"Constrained", "Filtered", "Nested"}; !slices.Equal(got, want) {
-		t.Errorf("wrapped in %v, want %v", got, want)
 	}
 }

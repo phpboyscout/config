@@ -95,6 +95,7 @@ type nested struct {
 	mu      sync.RWMutex
 	version uint64
 	guard   leakGuard
+	sources []Source
 }
 
 func (n *nested) ID() string { return n.id }
@@ -164,10 +165,27 @@ func (n *nested) Load(_ context.Context, _ []Layer) ([]Layer, error) {
 
 // observe records the inner snapshot this aggregate's layers come from.
 func (n *nested) observe(snap *Snapshot) {
+	var sources []Source
+
+	for _, bl := range snap.state().loaded {
+		for _, src := range bl.sources() {
+			sources = append(sources, n.presented(src))
+		}
+	}
+
 	n.mu.Lock()
 	defer n.mu.Unlock()
 
-	n.version, n.guard = snap.Version(), snap.state().guard
+	n.version, n.guard, n.sources = snap.Version(), snap.state().guard, sources
+}
+
+// innerSources is every source of the inner store in precedence order, files that
+// aren't there yet included.
+func (n *nested) innerSources() []Source {
+	n.mu.RLock()
+	defer n.mu.RUnlock()
+
+	return n.sources
 }
 
 // presented is an inner layer's source as this aggregate contributes it.
@@ -345,12 +363,12 @@ func ensureDistinctLayers(loaded []backendLayers) error {
 	seen := map[Source]bool{}
 
 	for _, bl := range loaded {
-		for _, l := range bl.layers {
-			if seen[l.Source] {
-				return fmt.Errorf("%w: %q appears twice", ErrDuplicateLayer, l.Source)
+		for _, src := range bl.sources() {
+			if seen[src] {
+				return fmt.Errorf("%w: %q appears twice", ErrDuplicateLayer, src)
 			}
 
-			seen[l.Source] = true
+			seen[src] = true
 		}
 	}
 
@@ -485,12 +503,9 @@ type nestedPendingState struct {
 // store's layers, with the ones this write touched replaced by their staged
 // versions.
 func (p *nestedPending) Layers() []Layer {
-	replaced := map[Source]Layer{}
-
-	for _, staged := range p.staged {
-		for _, l := range staged.Layers() {
-			replaced[l.Source] = l
-		}
+	written := make(map[string]Pending, len(p.staged))
+	for i, staged := range p.staged {
+		written[p.ids[i]] = staged
 	}
 
 	snap := p.aggregate.inner.Snapshot()
@@ -498,16 +513,17 @@ func (p *nestedPending) Layers() []Layer {
 		return nil
 	}
 
-	out := make([]Layer, 0, len(snap.state().layers))
+	var out []Layer
 
-	for _, l := range snap.state().layers {
-		if staged, ok := replaced[l.Source]; ok {
-			out = append(out, Layer{Source: l.Source, Values: cloneMap(staged.Values)})
-
-			continue
+	for _, bl := range snap.state().loaded {
+		layers := bl.layers
+		if staged, ok := written[bl.backend.ID()]; ok {
+			layers = staged.Layers()
 		}
 
-		out = append(out, Layer{Source: l.Source, Values: cloneMap(l.Values)})
+		for _, l := range layers {
+			out = append(out, Layer{Source: l.Source, Values: cloneMap(l.Values)})
+		}
 	}
 
 	return out

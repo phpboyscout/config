@@ -101,7 +101,8 @@ The nested store's own schema applies as well. A promotion it would refuse direc
 otherwise fail to load it.
 
 `store.WritableTargets()` lists everything `To` will accept, including pin-only layers.
-It is the only way to discover them, since no unpinned plan will ever name one.
+It is the only way to discover them, since no unpinned plan will ever name one. A nested store's
+file that doesn't exist yet is listed too, and a promotion to it creates it.
 
 ## Composition is a tree
 

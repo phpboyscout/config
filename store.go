@@ -946,12 +946,12 @@ func pinOnlySources(loaded []backendLayers) map[Source]bool {
 			continue
 		}
 
-		for _, l := range bl.layers {
+		for _, src := range bl.sources() {
 			if out == nil {
 				out = map[Source]bool{}
 			}
 
-			out[l.Source] = true
+			out[src] = true
 		}
 	}
 
@@ -1454,20 +1454,38 @@ func sourceOrder(loaded []backendLayers) []Source {
 	var out []Source
 
 	for _, bl := range loaded {
-		if len(bl.layers) > 0 {
-			for _, l := range bl.layers {
-				out = append(out, l.Source)
-			}
-
-			continue
-		}
-
-		if _, ok := bl.backend.(WritableBackend); ok {
-			out = append(out, synthesisedSource(bl.backend))
-		}
+		out = append(out, bl.sources()...)
 	}
 
 	return out
+}
+
+// sources is what one backend offers routing: its layers, or a synthesised entry
+// for a writable backend that has none yet. A nested store answers for each of its
+// own backends.
+func (bl backendLayers) sources() []Source {
+	layers := make([]Source, 0, len(bl.layers))
+	for _, l := range bl.layers {
+		layers = append(layers, l.Source)
+	}
+
+	if innerNestedStore(bl.backend) != nil {
+		inner := innerSources(bl.backend)
+
+		// A filter drops a layer it empties, but the store is still there to write
+		// to. The other way round means the inner store has moved since this load.
+		if slices.ContainsFunc(layers, func(l Source) bool { return !slices.Contains(inner, l) }) {
+			return layers
+		}
+
+		return inner
+	}
+
+	if _, ok := bl.backend.(WritableBackend); ok && len(layers) == 0 {
+		return []Source{synthesisedSource(bl.backend)}
+	}
+
+	return layers
 }
 
 // synthesisedSource is the source entry for a writable backend that has not
@@ -1529,8 +1547,8 @@ func (s *store) sensitiveWithheld() map[string]Source {
 		// the synthesised entry when the filter hid everything it had — which
 		// is exactly the case where no layer exists to name.
 		owner := synthesisedSource(bl.backend)
-		if len(bl.layers) > 0 {
-			owner = bl.layers[0].Source
+		if sources := bl.sources(); len(sources) > 0 {
+			owner = sources[0]
 		}
 
 		if out == nil {
@@ -1586,21 +1604,11 @@ func (s *store) sensitiveSources() map[Source]bool {
 			continue
 		}
 
-		if len(bl.layers) == 0 {
-			// An empty writable sensitive backend owns its synthesised target,
-			// which must carry the guard: routing a write there is writing into a
-			// secrets store, and the guard consults this map to know the target is
-			// sensitive.
-			if _, ok := bl.backend.(WritableBackend); ok {
-				mark(synthesisedSource(bl.backend))
-			}
-
-			continue
-		}
-
-		for _, l := range bl.layers {
-			if innerSensitiveLayer(bl.backend, l.Source) {
-				mark(l.Source)
+		// Synthesised targets included: routing a write to an empty secrets store
+		// is still writing into one.
+		for _, src := range bl.sources() {
+			if innerSensitiveLayer(bl.backend, src) {
+				mark(src)
 			}
 		}
 	}
@@ -1643,16 +1651,8 @@ func backendBySource(loaded []backendLayers) map[Source]Backend {
 	out := make(map[Source]Backend, len(loaded))
 
 	for _, bl := range loaded {
-		for _, l := range bl.layers {
-			out[l.Source] = bl.backend
-		}
-
-		// A writable backend that contributed nothing is still a routing
-		// target, through the source sourceOrder synthesises for it.
-		if len(bl.layers) == 0 {
-			if _, ok := bl.backend.(WritableBackend); ok {
-				out[synthesisedSource(bl.backend)] = bl.backend
-			}
+		for _, src := range bl.sources() {
+			out[src] = bl.backend
 		}
 	}
 

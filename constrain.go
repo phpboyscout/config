@@ -143,6 +143,7 @@ func (c *constrained) refusesPath(p string, v any) bool    { return innerRefuses
 func (c *constrained) takesKey(key, leaf []string) bool    { return innerTakesKey(c.inner, key, leaf) }
 func (c *constrained) hasConstraint() bool                 { return true }
 func (c *constrained) nestedStore() *store                 { return innerNestedStore(c.inner) }
+func (c *constrained) innerSources() []Source              { return innerSources(c.inner) }
 
 // BindKeyCase forwards, then records the mode its Forbid patterns match in.
 func (c *constrained) BindKeyCase(caseSensitive bool) error {

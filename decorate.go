@@ -63,6 +63,20 @@ func innerNestedStore(inner Backend) *store {
 	return nil
 }
 
+// sourceLister is a nested store, or a decorator over one, naming the sources
+// inside it. Unexported for the reason [sensitiveWithholder] is.
+type sourceLister interface {
+	innerSources() []Source
+}
+
+func innerSources(inner Backend) []Source {
+	if l, ok := inner.(sourceLister); ok {
+		return l.innerSources()
+	}
+
+	return nil
+}
+
 func innerWithheldSensitive(inner Backend) []string {
 	if w, ok := inner.(sensitiveWithholder); ok {
 		return w.withheldSensitive()
