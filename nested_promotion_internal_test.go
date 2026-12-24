@@ -192,6 +192,37 @@ func TestNested_APromotionThatIsRolledBackIsNeverPublished(t *testing.T) {
 	mustApply(t, inner, Set("a", 3))
 }
 
+// opaque is a decorator from outside this package, which can't say that what it
+// wraps is a store. The inner one isn't locked for an outer write through it.
+type opaque struct{ WritableBackend }
+
+func TestNested_AnOuterWriteHoldsTheInnerStore(t *testing.T) {
+	t.Parallel()
+
+	shared := fileHolding(t, "a: 1\n")
+	inner := storeOver(t, WithFiles(OS(), shared))
+	middle := storeOver(t, WithBackend(Nested(inner, "inner", NestedPromotable)))
+	outer := storeOver(t,
+		WithBackend(Nested(middle, "middle", NestedPromotable)),
+		WithBackend(interrupted{
+			accountable: accountable{name: "z", discards: new(int)},
+			during: func() error {
+				for name, s := range map[string]*Store{"inner": inner, "middle": middle} {
+					if s.state().mu.TryLock() {
+						s.state().mu.Unlock()
+						t.Errorf("the %s store could be written to during the outer store's write", name)
+					}
+				}
+
+				return nil
+			},
+		}))
+
+	mustApply(t, outer, Set("a", 2, To(shared)), Set("z.x", 2))
+	mustApply(t, middle, Set("b", 1, To(shared)))
+	mustApply(t, inner, Set("a", 3))
+}
+
 func TestNested_APromotionOverAnInnerStoreThatMoved(t *testing.T) {
 	t.Parallel()
 
@@ -224,7 +255,7 @@ func TestNested_APromotionOverAnInnerStoreThatMoved(t *testing.T) {
 			shared := fileHolding(t, "a: 1\nc: 1\n")
 			inner := storeOver(t, WithFiles(OS(), shared))
 			outer := storeOver(t,
-				WithBackend(Nested(inner, "inner", NestedPromotable)),
+				WithBackend(opaque{Nested(inner, "inner", NestedPromotable).(WritableBackend)}),
 				WithBackend(interrupted{
 					accountable: accountable{name: "z", discards: new(int)},
 					during:      func() error { return tt.during(inner, shared) },
@@ -336,7 +367,7 @@ func TestNested_APromotionReadsTheInnerSourceAgainOnlyIfItsStoreMoved(t *testing
 				return nil
 			}
 			outer := storeOver(t,
-				WithBackend(Nested(inner, "inner", NestedPromotable)),
+				WithBackend(opaque{Nested(inner, "inner", NestedPromotable).(WritableBackend)}),
 				WithBackend(interrupted{accountable: accountable{name: "z", discards: new(int)}, during: during}))
 
 			mustApply(t, outer, Set("a", 2, To("source")), Set("z.x", 2))

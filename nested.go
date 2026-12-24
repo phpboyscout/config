@@ -363,11 +363,10 @@ type nestedWritable struct{ *nested }
 
 // claim finds the inner backend behind each edit and respells its path, refusing
 // what the inner store would refuse to write itself.
-func (n *nestedWritable) claim(edits []Edit) (map[Source]Backend, []Edit, error) {
-	n.inner.mu.Lock()
-	defer n.inner.mu.Unlock()
+func (n *nestedWritable) claim(ctx context.Context, edits []Edit) (map[Source]Backend, []Edit, error) {
+	defer n.inner.lockUnlessHeld(ctx)()
 
-	inner := routes{owners: n.inner.backendBySource()}
+	inner := routes{owners: backendBySource(n.inner.loaded)}
 	respelt := make([]Edit, len(edits))
 
 	for i, edit := range edits {
@@ -410,7 +409,7 @@ func (n *nestedWritable) Prepare(ctx context.Context, edits []Edit) (Pending, er
 		return nil, fmt.Errorf("%w: nested store %q", ErrStoreClosed, n.id)
 	}
 
-	owners, respelt, err := n.claim(edits)
+	owners, respelt, err := n.claim(ctx, edits)
 	if err != nil {
 		return nil, err
 	}
@@ -452,7 +451,7 @@ func (n *nestedWritable) Prepare(ctx context.Context, edits []Edit) (Pending, er
 		staged = append(staged, p)
 	}
 
-	if err := n.inner.validatePromotion(staged, order); err != nil {
+	if err := n.inner.validatePromotion(ctx, staged, order); err != nil {
 		discardEach(ctx, staged)
 
 		return nil, fmt.Errorf("%s → %w", n.id, err)

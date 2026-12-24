@@ -133,6 +133,11 @@ None of these is a bug, and each is cheaper to know now than to discover.
 - **The inner store's observers do not hear of a promotion as it happens.** If you kept a
   reference to the inner store, its values are up to date as soon as `Apply` returns. Its
   observers run at its next reload, which a watched inner store does by itself.
+- **An inner store waits while the outer one writes through it.** A `Reload`, `Apply`,
+  `AddLayer`, `Watch` or `Close` you call on the inner store waits until that write is over, so
+  the two never write to one file at the same time. Everything that only reads, such as `View`,
+  `Plan` and `Sources`, never waits. Don't call any of those five from inside a backend or schema
+  that the outer store is using for the write, because it would wait for ever.
 - **The leak guard works per layer.** An aggregate reports itself `Sensitive` if *any* inner
   backend is, but a write through it is judged as the inner store would judge it: a key a
   secrets backend holds is refused by the plain layer beside it, and one a filter hides

@@ -69,6 +69,9 @@ type store struct {
 	// the snapshot pointer instead.
 	mu sync.Mutex
 
+	// born orders stores by age, for [Store.holdNested].
+	born uint64
+
 	backends []Backend
 	// requireFirst makes the first backend mandatory. A base file that has
 	// gone missing is a broken installation; a missing overlay is normal.
@@ -239,6 +242,7 @@ func NewStore(ctx context.Context, opts ...StoreOption) (*Store, error) {
 	}
 
 	s := out.state()
+	s.born = storesBorn.Add(1)
 
 	if len(s.backends) == 0 {
 		return nil, s.abandon(ErrNoSources)
@@ -829,9 +833,8 @@ func (s *store) announced() *Snapshot {
 // validatePromotion refuses a write staged by an outer store that this one would
 // refuse directly. The other backends count as last loaded, because that is what
 // [Store.adoptPromotion] publishes beside the write.
-func (s *store) validatePromotion(staged []Pending, ids []string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+func (s *store) validatePromotion(ctx context.Context, staged []Pending, ids []string) error {
+	defer s.lockUnlessHeld(ctx)()
 
 	candidate := slices.Clone(s.loaded)
 
@@ -859,8 +862,7 @@ func (s *store) validatePromotion(staged []Pending, ids []string) error {
 // Observers aren't told, because the outer store's lock is held and one may
 // write back through it. This store's own next reload tells them.
 func (s *store) adoptPromotion(ctx context.Context, written map[string]Pending, seen uint64) *Snapshot {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.lockUnlessHeld(ctx)()
 
 	moved := s.current.Load().Version() != seen
 	next := slices.Clone(s.loaded)
@@ -935,10 +937,10 @@ type pinOnlyBackend interface {
 }
 
 // pinOnlySources reports the layers that may be named but never routed at.
-func (s *store) pinOnlySources() map[Source]bool {
+func pinOnlySources(loaded []backendLayers) map[Source]bool {
 	var out map[Source]bool
 
-	for _, bl := range s.loaded {
+	for _, bl := range loaded {
 		pinOnly, ok := bl.backend.(pinOnlyBackend)
 		if !ok || !pinOnly.pinOnlyLayers() {
 			continue
@@ -976,12 +978,7 @@ func (s *Store) WritableTargets() []Source {
 }
 
 func (s *store) WritableTargets() []Source {
-	// Locked for the same reason Sources is: the backend list is replaced
-	// wholesale by AddLayer, so an unsynchronised read races the slice header.
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	return writableOnly(s.sourceOrder())
+	return writableOnly(sourceOrder(s.published()))
 }
 
 // Sources returns the identity of every backend, in precedence order.
@@ -990,14 +987,11 @@ func (s *Store) Sources() []string {
 }
 
 func (s *store) Sources() []string {
-	// Locked because AddLayer replaces the backend list wholesale, so reading
-	// it unsynchronised races a write to the slice header itself.
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	loaded := s.published()
 
-	out := make([]string, 0, len(s.backends))
-	for _, b := range s.backends {
-		out = append(out, b.ID())
+	out := make([]string, 0, len(loaded))
+	for _, bl := range loaded {
+		out = append(out, bl.backend.ID())
 	}
 
 	return out
@@ -1012,29 +1006,22 @@ func (s *Store) Plan(changes ...Change) (*Plan, error) {
 }
 
 func (s *store) Plan(changes ...Change) (*Plan, error) {
-	// Snapshot taken under the same lock as the routing inputs. Releasing it
-	// first let a concurrent write publish in between, so the plan could route
-	// pre-write layers against a post-write snapshot and preview a target the
-	// apply would not choose — the drift this method promises cannot happen.
-	s.mu.Lock()
-	r := s.routes()
+	// One snapshot supplies both, so a write in between can't make the plan
+	// preview a target that Apply would not choose.
 	snap := s.current.Load()
-	s.mu.Unlock()
 
-	return route(snap, r, changes)
+	return route(snap, routesAmong(snap.state().loaded), changes)
 }
 
-// routes gathers what routing chooses between.
-//
-// The caller must hold the lock.
-func (s *store) routes() routes {
-	order := s.sourceOrder()
+// routesAmong gathers what routing chooses between.
+func routesAmong(loaded []backendLayers) routes {
+	order := sourceOrder(loaded)
 
 	return routes{
 		targets:  writableOnly(order),
-		routable: routableOnly(order, s.pinOnlySources()),
+		routable: routableOnly(order, pinOnlySources(loaded)),
 		order:    order,
-		owners:   s.backendBySource(),
+		owners:   backendBySource(loaded),
 	}
 }
 
@@ -1117,10 +1104,13 @@ func (s *store) apply(ctx context.Context, changes []Change) (*WriteReport, bool
 
 	current := s.current.Load()
 
-	plan, err := route(current, s.routes(), changes)
+	plan, err := route(current, routesAmong(s.loaded), changes)
 	if err != nil {
 		return nil, false, err
 	}
+
+	ctx, release := s.holdNested(ctx, plan)
+	defer release()
 
 	pending, order, err := s.prepare(ctx, plan)
 	if err != nil {
@@ -1180,7 +1170,7 @@ func (s *store) apply(ctx context.Context, changes []Change) (*WriteReport, bool
 // many changes target it. Editing per change would reparse the same document
 // repeatedly, and a settings screen saving fifty fields would pay for it.
 func (s *store) prepare(ctx context.Context, plan *Plan) (map[string]Pending, []string, error) {
-	owners := s.backendBySource()
+	owners := backendBySource(s.loaded)
 
 	// Grouped by the owning backend rather than by the target's name, so a
 	// backend contributing several distinctly-named layers is still prepared
@@ -1343,7 +1333,7 @@ func sourceAndKeys(id string, keys map[string][]string) string {
 // keysBySource lists the paths a plan writes, by the ID of the backend it
 // writes them to.
 func (s *store) keysBySource(plan *Plan) map[string][]string {
-	owners := s.backendBySource()
+	owners := backendBySource(s.loaded)
 	keys := map[string][]string{}
 
 	for _, op := range plan.Operations {
@@ -1460,10 +1450,10 @@ func writableOnly(order []Source) []Source {
 // aimed at a file that does not exist. Such a target matches nothing in the
 // snapshot, so its position — and therefore what outranks it — cannot be
 // recovered from the layers alone.
-func (s *store) sourceOrder() []Source {
+func sourceOrder(loaded []backendLayers) []Source {
 	var out []Source
 
-	for _, bl := range s.loaded {
+	for _, bl := range loaded {
 		if len(bl.layers) > 0 {
 			for _, l := range bl.layers {
 				out = append(out, l.Source)
@@ -1649,10 +1639,10 @@ func ensureUniqueIDs(backends []Backend) error {
 //
 // Keyed by the whole Source rather than by name, because two layers may share a
 // name while differing in kind and belong to different backends.
-func (s *store) backendBySource() map[Source]Backend {
-	out := make(map[Source]Backend, len(s.loaded))
+func backendBySource(loaded []backendLayers) map[Source]Backend {
+	out := make(map[Source]Backend, len(loaded))
 
-	for _, bl := range s.loaded {
+	for _, bl := range loaded {
 		for _, l := range bl.layers {
 			out[l.Source] = bl.backend
 		}
