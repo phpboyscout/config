@@ -57,6 +57,11 @@ There is a named accessor for the common widths and shapes (`GetInt32`, `GetInt6
 `GetUint` through `GetUint64`, `GetFloat64`, `GetTime`, `GetStringSlice`, `GetIntSlice`,
 `GetStringMap`, `GetStringMapString`, `GetStringMapStringSlice`).
 
+**A list given as text**, such as one from an environment variable, reads differently through the
+two. For `a,b,c`, `Value[[]string]` splits on the commas and gives three items. `GetStringSlice`
+splits on spaces instead, so it gives one item, `a,b,c`. Use `Value[[]string]` where a list can
+come from the environment.
+
 For anything else, use `config.Value[T]`, which reads any type at all:
 
 ```go

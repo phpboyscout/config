@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"reflect"
 	"strings"
 
 	"github.com/spf13/pflag"
@@ -97,7 +98,7 @@ func (b *backend) Load(ctx context.Context, _ []config.Layer) ([]config.Layer, e
 
 		layers = append(layers, config.Layer{
 			Source: config.Source{Kind: config.SourceFlag, Name: "--" + f.Name, Writable: false},
-			Values: keypath.Nest(key, flagValue(f)),
+			Values: keypath.Nest(key, b.value(f)),
 		})
 	})
 
@@ -112,12 +113,29 @@ func (b *backend) keyFor(name string) string {
 	return strings.ReplaceAll(name, "-", ".")
 }
 
-// flagValue extracts a flag's value, keeping a repeatable flag a list.
+// value extracts a flag's value, keeping a repeatable flag a list or a map.
 //
-// String() renders a slice flag as "[a,b]" for display, and storing that gives
-// a single garbage element rather than the two values the user passed. pflag
-// exposes the elements through SliceValue, so ask for them.
-func flagValue(f *pflag.Flag) any {
+// String() renders a slice flag as "[a,b]" and a map flag as "[a=1]" for display,
+// and storing that gives garbage rather than what the user passed. pflag exposes a
+// slice's elements through SliceValue, but a map's only by the flag's type.
+func (b *backend) value(f *pflag.Flag) any {
+	if isPflagsOwn(f.Value) {
+		switch f.Value.Type() {
+		case "stringToString":
+			held, _ := b.flags.GetStringToString(f.Name)
+
+			return anyMap(held)
+		case "stringToInt":
+			held, _ := b.flags.GetStringToInt(f.Name)
+
+			return anyMap(held)
+		case "stringToInt64":
+			held, _ := b.flags.GetStringToInt64(f.Name)
+
+			return anyMap(held)
+		}
+	}
+
 	if sv, ok := f.Value.(pflag.SliceValue); ok {
 		items := sv.GetSlice()
 
@@ -130,4 +148,24 @@ func flagValue(f *pflag.Flag) any {
 	}
 
 	return f.Value.String()
+}
+
+// isPflagsOwn reports whether pflag defines value's type. Asked for the map in a
+// caller's own flag that only borrows a type's name, pflag panics.
+func isPflagsOwn(value pflag.Value) bool {
+	typ := reflect.TypeOf(value)
+	if typ.Kind() == reflect.Pointer {
+		typ = typ.Elem()
+	}
+
+	return typ.PkgPath() == reflect.TypeFor[pflag.Flag]().PkgPath()
+}
+
+func anyMap[T any](held map[string]T) map[string]any {
+	out := make(map[string]any, len(held))
+	for key, value := range held {
+		out[key] = value
+	}
+
+	return out
 }

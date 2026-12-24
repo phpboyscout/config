@@ -122,7 +122,8 @@ For reading that is invisible: `GetInt`, `GetBool`, `GetDuration` and friends co
 Repeatable flags are the exception. A `StringSlice` flag renders as `[a,b]` in string
 form, and storing that would give one garbage value rather than the two the user passed.
 Slice flags therefore contribute a list, and `--tag a --tag b` reads back through
-`GetStringSlice` as `["a", "b"]`.
+`GetStringSlice` as `["a", "b"]`. A `StringToString`, `StringToInt` or `StringToInt64` flag
+contributes a map in the same way, so `--label team=web` reads back as `label.team`.
 
 **Schema validation** accepts it for the same reason. A field declared `int`, `float64`, `bool`
 or `duration` passes when the winning value is text that reads as that type, so `--port 9090`
