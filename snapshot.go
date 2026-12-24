@@ -162,9 +162,25 @@ func (s *Snapshot) Origin(path string) (Source, bool) {
 		return Source{}, false
 	}
 
-	src, ok := s.state().origin[s.state().keys.path(path)]
+	// The recorded provenance can't tell "a.b" from b under a, so it answers only
+	// for a key that can't be read by its path.
+	value, held := lookup(s.state().values, s.state().keys.split(path))
+	if !held {
+		src, ok := s.state().origin[s.state().keys.path(path)]
 
-	return src, ok
+		return src, ok
+	}
+
+	if m, isMap := asStringMap(value); isMap && len(m) > 0 {
+		return Source{}, false
+	}
+
+	defined := s.DefinedIn(path)
+	if len(defined) == 0 {
+		return Source{}, false
+	}
+
+	return defined[len(defined)-1], true
 }
 
 // DefinedIn returns every layer that defines a path, in precedence order —
