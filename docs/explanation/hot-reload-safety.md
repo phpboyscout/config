@@ -240,7 +240,8 @@ Underneath, the mechanism adapts rather than pretending:
   temporary file and renaming it over the original, which replaces the inode and leaves an
   inode-based watch pointing at a file nothing will ever write to again. The watcher
   re-adds the path on rename and remove events; without that, the *second* save onward
-  would be silently missed.
+  would be silently missed. If no file is back at the path by then, that `Watch` polls all
+  its native paths from there on, so a file that returns later is still noticed.
 - **Reporting possible change, not actual change.** A watcher's job is to say the paths may
   have moved. Deciding whether anything really changed belongs to the Store, which is the
   only party that can compare configurations. This is also what makes `WithWatcher` a

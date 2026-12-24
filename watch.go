@@ -241,7 +241,18 @@ func (w *fsnotifyWatcher) Watch(ctx context.Context, paths []string, onChange fu
 	go func() {
 		defer release()
 
-		consumeEvents(ctx, watcher, done, onChange, degrade)
+		if !consumeEvents(ctx, watcher, done, onChange, degrade) {
+			return
+		}
+
+		// Polling has taken over, and release would stop it. Only the native
+		// watcher is finished with. go/config#67.
+		_ = watcher.Close()
+
+		select {
+		case <-ctx.Done():
+		case <-done:
+		}
 	}()
 
 	return release, nil
@@ -339,50 +350,52 @@ func (c *coverage) stop() {
 }
 
 // consumeEvents forwards filesystem events until the context or the watcher
-// ends.
+// ends, or until it has to degrade, which it reports by returning true.
 func consumeEvents(
 	ctx context.Context,
 	watcher *fsnotify.Watcher,
 	done <-chan struct{},
 	onChange func(),
 	degrade func(),
-) {
+) bool {
 	for {
 		select {
 		case <-ctx.Done():
-			return
+			return false
 		case <-done:
-			return
+			return false
 		case event, ok := <-watcher.Events:
 			if !ok {
-				return
+				return false
 			}
 
 			if !rewatch(watcher, event) {
 				// The watch could not be re-established — a re-add can lose the
 				// race with the rename that triggered it — so the path is
 				// watched by nothing from here. Degrade rather than go quiet
-				// for the life of the process.
-				onChange()
+				// for the life of the process. Degrading comes first: a change
+				// between the reload and polling's first sample would be missed.
 				degrade()
+				onChange()
 
-				return
+				return true
 			}
 
 			onChange()
 		case _, ok := <-watcher.Errors:
 			if !ok {
-				return
+				return false
 			}
 
 			// The kernel drops events when its queue overflows, and a watch
 			// descriptor can be invalidated outright. Discarding that left the
 			// application believing it would hear about changes when it would
 			// not — so the watch is abandoned here and the caller's degrade
-			// callback takes over.
+			// callback takes over. The dropped events may have been changes.
 			degrade()
+			onChange()
 
-			return
+			return true
 		}
 	}
 }
