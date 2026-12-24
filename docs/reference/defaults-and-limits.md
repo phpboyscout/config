@@ -115,8 +115,8 @@ multiple of 1024, not 1000:
 
 Matching is case-insensitive and surrounding whitespace is trimmed, so `"10 MB"` works. A
 fractional number is accepted and truncated toward zero, so `"1.5kb"` is `1536`. A negative
-number, or anything that cannot be read as a size, returns `0`, which is the same answer the other
-accessors give for a value they cannot convert.
+number, `inf`, `nan`, a size too large for a `uint`, or anything that cannot be read as a size,
+returns `0`, which is the same answer the other accessors give for a value they cannot convert.
 
 There is no `kib`/`mib` spelling and no decimal (1000-based) mode. `kb` **is** 1024.
 

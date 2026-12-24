@@ -2,6 +2,9 @@ package config
 
 import (
 	"fmt"
+	"math"
+	"math/bits"
+	"strconv"
 	"strings"
 
 	"github.com/spf13/cast"
@@ -106,8 +109,8 @@ func (v *View) GetStringMapStringSlice(path string) map[string][]string {
 // GetSizeInBytes reads a value written as a size, such as "10MB", in bytes.
 //
 // Suffixes are the binary ones — kb, mb, gb, tb — each a multiple of 1024, and
-// a bare number is a count of bytes. A value that cannot be read as a size is
-// zero, which is the same answer the other accessors give.
+// a bare number is a count of bytes. A value that cannot be read as a size, or is
+// too large for a uint, is zero, which is the same answer the other accessors give.
 func (v *View) GetSizeInBytes(path string) uint {
 	return parseSize(v.GetString(path))
 }
@@ -135,16 +138,29 @@ func parseSize(raw string) uint {
 			continue
 		}
 
-		size, err := cast.ToFloat64E(trimSpaceLower(digits))
-		if err != nil || size < 0 {
+		return scaled(trimSpaceLower(digits), s.scale)
+	}
+
+	return scaled(trimmed, 1)
+}
+
+// scaled is a number times scale, or 0 if it isn't one or a uint can't hold it.
+func scaled(number string, scale uint64) uint {
+	// A float is exact only up to 2^53.
+	if whole, err := strconv.ParseUint(number, 10, 64); err == nil {
+		high, low := bits.Mul64(whole, scale)
+		if high != 0 || low > math.MaxUint {
 			return 0
 		}
 
-		return uint(size * float64(s.scale))
+		return uint(low)
 	}
 
-	size, err := cast.ToFloat64E(trimmed)
-	if err != nil || size < 0 {
+	size, err := cast.ToFloat64E(number)
+	size *= float64(scale)
+
+	// The conversion's result for anything outside the range is up to the platform.
+	if err != nil || !(size >= 0 && size < math.MaxUint) {
 		return 0
 	}
 
