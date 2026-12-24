@@ -131,9 +131,10 @@ None of these is a bug, and each is cheaper to know now than to discover.
   through to the inner store's backend, which is what makes it durable, but the inner
   `Store` object still holds its previous snapshot. If you kept a reference to it, call
   `inner.Reload(ctx)`.
-- **`Sensitive` is conservative.** An aggregate reports itself sensitive if *any* inner
-  backend does. A false negative would be a secret written into a plain layer; a false
-  positive is a write refused that could have been allowed.
+- **The leak guard works per layer.** An aggregate reports itself `Sensitive` if *any* inner
+  backend is, but a write through it is judged as the inner store would judge it: a key a
+  secrets backend holds is refused by the plain layer beside it, and one a filter hides
+  inside the inner store stays guarded outside it.
 
 ### The cost of depth
 

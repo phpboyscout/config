@@ -218,6 +218,8 @@ func (f *filtered) WatchPath() (string, bool) { return innerWatchPath(f.inner) }
 // routable and let an ordinary write rewrite the shared configuration.
 func (f *filtered) pinOnlyLayers() bool { return innerPinOnly(f.inner) }
 
+func (f *filtered) sensitiveLayer(s Source) bool { return innerSensitiveLayer(f.inner, s) }
+
 func (f *filtered) hasConstraint() bool { return innerHasConstraint(f.inner) }
 
 func (f *filtered) nestedStore() *Store { return innerNestedStore(f.inner) }
@@ -246,8 +248,6 @@ func (f *filtered) Load(ctx context.Context, below []Layer) ([]Layer, error) {
 		return nil, err
 	}
 
-	sensitive := f.inner.Capabilities().Sensitive
-
 	var (
 		out      []Layer
 		withheld []string
@@ -265,7 +265,7 @@ func (f *filtered) Load(ctx context.Context, below []Layer) ([]Layer, error) {
 	for _, layer := range layers {
 		kept, removed := filterValues(layer.Values, f.rules, nil, keys)
 
-		if sensitive {
+		if innerSensitiveLayer(f.inner, layer.Source) {
 			withheld = append(withheld, removed...)
 		}
 

@@ -653,6 +653,7 @@ func (s *Store) publish(loaded []backendLayers) *Snapshot {
 	flat := flatten(loaded)
 
 	next := newSnapshot(s.version.Add(1), flat, s.keys)
+	next.guard = s.leakGuard()
 	s.current.Store(next)
 
 	return next
@@ -771,12 +772,11 @@ func (s *Store) Plan(changes ...Change) (*Plan, error) {
 	order := s.sourceOrder()
 	targets := writableOnly(order)
 	routable := routableOnly(order, s.pinOnlySources())
-	sensitive := s.sensitiveSources()
-	withheld := s.sensitiveWithheld()
+	guard := s.leakGuard()
 	snap := s.current.Load()
 	s.mu.Unlock()
 
-	return route(snap, targets, routable, order, sensitive, withheld, changes)
+	return route(snap, targets, routable, order, guard, changes)
 }
 
 // Apply routes changes, writes them, and publishes the resulting snapshot.
@@ -853,7 +853,7 @@ func (s *Store) apply(ctx context.Context, changes []Change) (*WriteReport, bool
 	sources := s.sourceOrder()
 
 	plan, err := route(current, writableOnly(sources), routableOnly(sources, s.pinOnlySources()),
-		sources, s.sensitiveSources(), s.sensitiveWithheld(), changes)
+		sources, s.leakGuard(), changes)
 	if err != nil {
 		return nil, false, err
 	}
@@ -1216,7 +1216,7 @@ func (s *Store) sensitiveWithheld() map[string]Source {
 		}
 
 		for _, path := range paths {
-			out[path] = owner
+			out[s.keys.path(path)] = owner
 		}
 	}
 
@@ -1229,6 +1229,23 @@ func (s *Store) sensitiveWithheld() map[string]Source {
 // could claim paths it does not own.
 type sensitiveWithholder interface {
 	withheldSensitive() []string
+}
+
+// layerSensitivity is a backend whose layers differ in sensitivity, which only a
+// nested store's do. Unexported for the reason [sensitiveWithholder] is.
+type layerSensitivity interface {
+	sensitiveLayer(source Source) bool
+}
+
+// leakGuard is what routing needs to keep a secret out of a plain layer: which
+// sources are sensitive, and which sensitive paths a filter is hiding.
+type leakGuard struct {
+	sensitive map[Source]bool
+	withheld  map[string]Source
+}
+
+func (s *Store) leakGuard() leakGuard {
+	return leakGuard{sensitive: s.sensitiveSources(), withheld: s.sensitiveWithheld()}
 }
 
 func (s *Store) sensitiveSources() map[Source]bool {
@@ -1260,7 +1277,9 @@ func (s *Store) sensitiveSources() map[Source]bool {
 		}
 
 		for _, l := range bl.layers {
-			mark(l.Source)
+			if innerSensitiveLayer(bl.backend, l.Source) {
+				mark(l.Source)
+			}
 		}
 	}
 

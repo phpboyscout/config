@@ -71,6 +71,16 @@ func innerWithheldSensitive(inner Backend) []string {
 	return nil
 }
 
+// innerSensitiveLayer reports whether one layer of a backend is sensitive. A
+// backend that cannot tell its layers apart answers for all of them.
+func innerSensitiveLayer(inner Backend, source Source) bool {
+	if l, ok := inner.(layerSensitivity); ok {
+		return l.sensitiveLayer(source)
+	}
+
+	return inner.Capabilities().Sensitive
+}
+
 func forwardKeyCase(inner Backend, caseSensitive bool) error {
 	if b, ok := inner.(KeyCaseBinder); ok {
 		return b.BindKeyCase(caseSensitive)

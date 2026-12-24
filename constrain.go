@@ -132,6 +132,7 @@ func (c *constrained) SetWatchErrorHandler(fn func(error)) { forwardWatchErrorHa
 func (c *constrained) WatchPath() (string, bool)           { return innerWatchPath(c.inner) }
 func (c *constrained) pinOnlyLayers() bool                 { return innerPinOnly(c.inner) }
 func (c *constrained) withheldSensitive() []string         { return innerWithheldSensitive(c.inner) }
+func (c *constrained) sensitiveLayer(s Source) bool        { return innerSensitiveLayer(c.inner, s) }
 func (c *constrained) hasConstraint() bool                 { return true }
 func (c *constrained) nestedStore() *Store                 { return innerNestedStore(c.inner) }
 

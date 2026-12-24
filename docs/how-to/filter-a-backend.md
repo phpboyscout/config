@@ -105,7 +105,8 @@ Two consequences worth knowing:
   somewhere worse"*.
 - **Only paths the backend actually holds are guarded.** The withheld set is recorded
   from real data rather than derived from the rules, so denying a key the backend does
-  not have refuses nothing.
+  not have refuses nothing. A map is judged by the leaves it carries, so
+  setting a whole section is refused when the section includes a hidden secret.
 
 ## Capabilities pass through
 

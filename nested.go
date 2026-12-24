@@ -3,6 +3,8 @@ package config
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"sync"
 	"time"
 
@@ -92,6 +94,7 @@ type nested struct {
 	// callback across the store boundary.
 	mu      sync.RWMutex
 	version uint64
+	guard   leakGuard
 }
 
 func (n *nested) ID() string { return n.id }
@@ -104,11 +107,10 @@ func (n *nested) pinOnlyLayers() bool { return n.promotable }
 
 // Capabilities are the inner store's, reduced to what composition can promise.
 //
-// Sensitive is true if ANY inner backend is, which is conservative on purpose:
-// the guard is keyed per layer, so this only decides whether the aggregate as a
-// whole is treated as holding secret material. A false negative is a secret
-// written into a plain layer; a false positive is a write refused that could
-// have been allowed. The asymmetry is not close.
+// Sensitive is true if ANY inner backend is. It answers for the aggregate as a
+// whole; which of its layers are sensitive is sensitiveLayer's to say, because
+// a plain layer taken for a sensitive one is a place the leak guard lets a
+// secret be written.
 //
 // AtomicMultiKey is always false. A write spanning the outer store and an inner
 // one spans two stores; nothing can make that indivisible, so it is declared
@@ -149,26 +151,55 @@ func (n *nested) Load(_ context.Context, _ []Layer) ([]Layer, error) {
 
 	n.mu.Lock()
 	n.version = snap.Version()
+	n.guard = snap.guard
 	n.mu.Unlock()
 
 	out := make([]Layer, 0, len(snap.layers))
 
 	for _, l := range snap.layers {
-		source := l.Source
-
-		// A nested layer is never a routing candidate. Writable says whether a
-		// layer CAN be written to, and routing walks exactly the writable ones —
-		// so clearing it for a read-only nested store is what keeps an ordinary
-		// write forking into the outer store's own layers instead of rewriting
-		// the shared configuration beneath it.
-		if !n.promotable {
-			source.Writable = false
-		}
-
-		out = append(out, Layer{Source: source, Values: cloneMap(l.Values)})
+		out = append(out, Layer{Source: n.presented(l.Source), Values: cloneMap(l.Values)})
 	}
 
 	return out, nil
+}
+
+// presented is an inner layer's source as this aggregate contributes it.
+//
+// A nested layer is never a routing candidate. Writable says whether a layer CAN
+// be written to, and routing walks exactly the writable ones, so clearing it for
+// a read-only nested store is what keeps an ordinary write forking into the
+// outer store's own layers instead of rewriting the shared configuration beneath
+// it.
+func (n *nested) presented(source Source) Source {
+	if !n.promotable {
+		source.Writable = false
+	}
+
+	return source
+}
+
+// sensitiveLayer reports whether one of this aggregate's layers is sensitive in
+// the inner store.
+func (n *nested) sensitiveLayer(source Source) bool {
+	n.mu.RLock()
+	defer n.mu.RUnlock()
+
+	for inner := range n.guard.sensitive {
+		if n.presented(inner) == source {
+			return true
+		}
+	}
+
+	return false
+}
+
+// withheldSensitive reports the sensitive paths filters inside the inner store
+// are hiding. Without it an outer write of one would land in a plain layer.
+func (n *nested) withheldSensitive() []string {
+	n.mu.RLock()
+	defer n.mu.RUnlock()
+
+	return slices.Sorted(maps.Keys(n.guard.withheld))
 }
 
 // innerVersion reports the inner store's snapshot version as of the last Load.

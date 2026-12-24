@@ -18,6 +18,10 @@ type Snapshot struct {
 	origin  map[string]Source
 	version uint64
 	keys    keyCase
+
+	// guard is what the leak guard knew when this snapshot was published, so a
+	// store composed over this one can ask without taking its lock.
+	guard leakGuard
 }
 
 // newSnapshot folds layers into an immutable snapshot.

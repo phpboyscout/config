@@ -2,6 +2,9 @@ package config
 
 import (
 	"fmt"
+	"maps"
+	"slices"
+	"strings"
 
 	"gitlab.com/phpboyscout/go/errors"
 )
@@ -212,7 +215,7 @@ func (p *Plan) String() string {
 // value set is the value read back. Writing to the base instead would leave
 // the edit immediately shadowed by an overlay, which looks to the user like
 // the write silently failed.
-func route(snap *Snapshot, targets, routable, order []Source, sensitive map[Source]bool, withheld map[string]Source, changes []Change) (*Plan, error) {
+func route(snap *Snapshot, targets, routable, order []Source, guard leakGuard, changes []Change) (*Plan, error) {
 	if len(changes) == 0 {
 		return nil, ErrNoChanges
 	}
@@ -229,7 +232,7 @@ func route(snap *Snapshot, targets, routable, order []Source, sensitive map[Sour
 	values := indexLayers(snap)
 
 	for _, change := range changes {
-		op, err := routeOne(snap, targets, routable, order, values, sensitive, withheld, change)
+		op, err := routeOne(snap, targets, routable, order, values, guard, change)
 		if err != nil {
 			return nil, err
 		}
@@ -240,7 +243,7 @@ func route(snap *Snapshot, targets, routable, order []Source, sensitive map[Sour
 	return plan, nil
 }
 
-func routeOne(snap *Snapshot, targets, routable, order []Source, values map[Source]map[string]any, sensitive map[Source]bool, withheld map[string]Source, change Change) (Operation, error) {
+func routeOne(snap *Snapshot, targets, routable, order []Source, values map[Source]map[string]any, guard leakGuard, change Change) (Operation, error) {
 	segs := snap.keys.split(change.Path)
 	if segs == nil {
 		return Operation{}, fmt.Errorf("%w: %q", ErrInvalidPath, change.Path)
@@ -273,8 +276,8 @@ func routeOne(snap *Snapshot, targets, routable, order []Source, values map[Sour
 	// secret-category material where it does not belong. A removal writes no
 	// value, so it cannot leak one. Pinning the target does not opt out — this is
 	// a safety invariant, not a routing preference.
-	if !change.Remove && !sensitive[target] {
-		if leaker, ok := sensitiveDefiner(values, order, sensitive, segs); ok {
+	if !change.Remove && !guard.sensitive[target] {
+		if leaker, ok := sensitiveDefiner(values, order, guard.sensitive, segs); ok {
 			return Operation{}, fmt.Errorf("%w: %q is defined by the sensitive source %q, so it "+
 				"cannot be written to %q", ErrSensitiveLeak, change.Path, leaker, target)
 		}
@@ -283,9 +286,9 @@ func routeOne(snap *Snapshot, targets, routable, order []Source, values map[Sour
 		// nothing in the snapshot, so the check above cannot see it. Refusing
 		// here is what stops a deny list quietly turning a secret into a
 		// plaintext write.
-		if owner, hidden := withheld[snap.keys.path(change.Path)]; hidden {
+		if path, owner, hidden := guard.withholds(snap.keys, change); hidden {
 			return Operation{}, fmt.Errorf("%w: %q is held by the sensitive source %q and hidden "+
-				"by a filter, so it cannot be written to %q", ErrSensitiveLeak, change.Path, owner, target)
+				"by a filter, so it cannot be written to %q", ErrSensitiveLeak, path, owner, target)
 		}
 	}
 
@@ -297,6 +300,46 @@ func routeOne(snap *Snapshot, targets, routable, order []Source, values map[Sour
 		Creates:    creates(change, defines),
 		ShadowedBy: shadowedAbove(values, order, target, segs),
 	}, nil
+}
+
+// withholds reports a hidden sensitive path the change would write at, above or
+// beneath.
+//
+// Judged by the leaves being written rather than by the change's own path, so a
+// section saved whole is held to what it carries: one holding the secret is
+// refused, and one that leaves it out is not.
+func (g leakGuard) withholds(keys keyCase, change Change) (string, Source, bool) {
+	if len(g.withheld) == 0 {
+		return "", Source{}, false
+	}
+
+	for _, leaf := range writtenLeaves(keys, change) {
+		for _, path := range slices.Sorted(maps.Keys(g.withheld)) {
+			if path == leaf || strings.HasPrefix(path, leaf+".") || strings.HasPrefix(leaf, path+".") {
+				return path, g.withheld[path], true
+			}
+		}
+	}
+
+	return "", Source{}, false
+}
+
+// writtenLeaves lists the paths a Set gives a value to: its own path, or for a
+// map every leaf the map carries.
+func writtenLeaves(keys keyCase, change Change) []string {
+	path := keys.path(change.Path)
+
+	values, ok := asStringMap(change.Value)
+	if !ok {
+		return []string{path}
+	}
+
+	leaves := leafPaths(values, []string{path})
+	for i, leaf := range leaves {
+		leaves[i] = keys.path(leaf)
+	}
+
+	return leaves
 }
 
 // creates reports whether an operation will add a key that is not there.

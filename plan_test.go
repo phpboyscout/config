@@ -41,7 +41,7 @@ func sourcesOf(snap *Snapshot) []Source {
 func planFor(t *testing.T, snap *Snapshot, changes ...Change) *Plan {
 	t.Helper()
 
-	p, err := route(snap, writableOf(snap), writableOf(snap), sourcesOf(snap), nil, nil, changes)
+	p, err := route(snap, writableOf(snap), writableOf(snap), sourcesOf(snap), leakGuard{}, changes)
 	if err != nil {
 		t.Fatalf("route: %v", err)
 	}
@@ -169,7 +169,7 @@ func TestRoute_NoWritableLayer(t *testing.T) {
 			Values: map[string]any{"a": 1}},
 	}, keysFolded)
 
-	if _, err := route(snap, writableOf(snap), writableOf(snap), sourcesOf(snap), nil, nil, []Change{Set("a", 2)}); !errors.Is(err, ErrNoWritableLayer) {
+	if _, err := route(snap, writableOf(snap), writableOf(snap), sourcesOf(snap), leakGuard{}, []Change{Set("a", 2)}); !errors.Is(err, ErrNoWritableLayer) {
 		t.Errorf("err = %v, want ErrNoWritableLayer", err)
 	}
 }
@@ -182,7 +182,7 @@ func TestRoute_Rejects(t *testing.T) {
 	t.Run("no changes", func(t *testing.T) {
 		t.Parallel()
 
-		if _, err := route(snap, writableOf(snap), writableOf(snap), sourcesOf(snap), nil, nil, nil); !errors.Is(err, ErrNoChanges) {
+		if _, err := route(snap, writableOf(snap), writableOf(snap), sourcesOf(snap), leakGuard{}, nil); !errors.Is(err, ErrNoChanges) {
 			t.Errorf("err = %v, want ErrNoChanges", err)
 		}
 	})
@@ -191,7 +191,7 @@ func TestRoute_Rejects(t *testing.T) {
 		t.Parallel()
 
 		for _, path := range []string{"", "a..b", ".", "a."} {
-			if _, err := route(snap, writableOf(snap), writableOf(snap), sourcesOf(snap), nil, nil, []Change{Set(path, 1)}); !errors.Is(err, ErrInvalidPath) {
+			if _, err := route(snap, writableOf(snap), writableOf(snap), sourcesOf(snap), leakGuard{}, []Change{Set(path, 1)}); !errors.Is(err, ErrInvalidPath) {
 				t.Errorf("route(%q) err = %v, want ErrInvalidPath", path, err)
 			}
 		}
@@ -363,7 +363,7 @@ func TestTo_UnknownNameIsInvalidTarget(t *testing.T) {
 	t.Parallel()
 
 	_, err := route(routingSnapshot(), writableOf(routingSnapshot()), writableOf(routingSnapshot()), sourcesOf(routingSnapshot()),
-		nil, nil, []Change{Set("server.port", 1, To("nope.yaml"))})
+		leakGuard{}, []Change{Set("server.port", 1, To("nope.yaml"))})
 
 	if !errors.Is(err, ErrInvalidTarget) {
 		t.Fatalf("err = %v, want ErrInvalidTarget", err)
@@ -381,7 +381,7 @@ func TestTo_ReadOnlyLayerIsInvalidTargetNotNoWritableLayer(t *testing.T) {
 
 	snap := routingSnapshot()
 
-	_, err := route(snap, writableOf(snap), writableOf(snap), sourcesOf(snap), nil, nil,
+	_, err := route(snap, writableOf(snap), writableOf(snap), sourcesOf(snap), leakGuard{},
 		[]Change{Set("server.host", "x", To("APP_SERVER_HOST"))})
 
 	if !errors.Is(err, ErrInvalidTarget) {
