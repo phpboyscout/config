@@ -215,7 +215,31 @@ func (p *Plan) String() string {
 // value set is the value read back. Writing to the base instead would leave
 // the edit immediately shadowed by an overlay, which looks to the user like
 // the write silently failed.
-func route(snap *Snapshot, targets, routable, order []Source, guard leakGuard, changes []Change) (*Plan, error) {
+// routes is what routing chooses between, and what it must refuse.
+type routes struct {
+	// targets may be written when pinned; routable is the subset routing picks from.
+	targets, routable, order []Source
+
+	guard leakGuard
+
+	// owners finds the backend behind a source, to ask whether it takes a key.
+	owners map[Source]Backend
+}
+
+// refuses reports whether a source's filter denies the change.
+//
+// A removal is judged by what the source shows: a caller may remove what it can
+// see, including a section holding only some of the source's keys.
+func (r routes) refuses(snap *Snapshot, source Source, change Change) bool {
+	owner := r.owners[source]
+	if owner == nil || !innerRefusesPath(owner, change.Path, change.Value) {
+		return false
+	}
+
+	return !change.Remove || !layerDefines(snap, source, snap.keys.split(change.Path))
+}
+
+func route(snap *Snapshot, r routes, changes []Change) (*Plan, error) {
 	if len(changes) == 0 {
 		return nil, ErrNoChanges
 	}
@@ -232,7 +256,7 @@ func route(snap *Snapshot, targets, routable, order []Source, guard leakGuard, c
 	values := indexLayers(snap)
 
 	for _, change := range changes {
-		op, err := routeOne(snap, targets, routable, order, values, guard, change)
+		op, err := routeOne(snap, r, values, change)
 		if err != nil {
 			return nil, err
 		}
@@ -243,7 +267,7 @@ func route(snap *Snapshot, targets, routable, order []Source, guard leakGuard, c
 	return plan, nil
 }
 
-func routeOne(snap *Snapshot, targets, routable, order []Source, values map[Source]map[string]any, guard leakGuard, change Change) (Operation, error) {
+func routeOne(snap *Snapshot, r routes, values map[Source]map[string]any, change Change) (Operation, error) {
 	segs := snap.keys.split(change.Path)
 	if segs == nil {
 		return Operation{}, fmt.Errorf("%w: %q", ErrInvalidPath, change.Path)
@@ -255,14 +279,24 @@ func routeOne(snap *Snapshot, targets, routable, order []Source, values map[Sour
 	)
 
 	if change.Target != nil {
-		pinned, err := matchTarget(targets, *change.Target)
+		pinned, err := matchTarget(r.targets, *change.Target)
 		if err != nil {
 			return Operation{}, err
 		}
 
+		if r.refuses(snap, pinned, change) {
+			return Operation{}, fmt.Errorf("%w: %q is denied by the filter on source %q",
+				ErrInvalidTarget, change.Path, pinned)
+		}
+
 		target, defines = pinned, layerDefines(snap, pinned, segs)
 	} else {
-		found, alreadyThere, ok := findTarget(snap, routable, segs)
+		// A source that denies the key does not own it, so routing goes past it.
+		accepting := slices.DeleteFunc(slices.Clone(r.routable), func(s Source) bool {
+			return r.refuses(snap, s, change)
+		})
+
+		found, alreadyThere, ok := findTarget(snap, accepting, segs)
 		if !ok {
 			return Operation{}, fmt.Errorf("%w: %s", ErrNoWritableLayer, change.Path)
 		}
@@ -276,8 +310,8 @@ func routeOne(snap *Snapshot, targets, routable, order []Source, values map[Sour
 	// secret-category material where it does not belong. A removal writes no
 	// value, so it cannot leak one. Pinning the target does not opt out — this is
 	// a safety invariant, not a routing preference.
-	if !change.Remove && !guard.sensitive[target] {
-		if leaker, ok := sensitiveDefiner(values, order, guard.sensitive, segs); ok {
+	if !change.Remove && !r.guard.sensitive[target] {
+		if leaker, ok := sensitiveDefiner(values, r.order, r.guard.sensitive, segs); ok {
 			return Operation{}, fmt.Errorf("%w: %q is defined by the sensitive source %q, so it "+
 				"cannot be written to %q", ErrSensitiveLeak, change.Path, leaker, target)
 		}
@@ -286,7 +320,7 @@ func routeOne(snap *Snapshot, targets, routable, order []Source, values map[Sour
 		// nothing in the snapshot, so the check above cannot see it. Refusing
 		// here is what stops a deny list quietly turning a secret into a
 		// plaintext write.
-		if path, owner, hidden := guard.withholds(snap.keys, change); hidden {
+		if path, owner, hidden := r.guard.withholds(snap.keys, change); hidden {
 			return Operation{}, fmt.Errorf("%w: %q is held by the sensitive source %q and hidden "+
 				"by a filter, so it cannot be written to %q", ErrSensitiveLeak, path, owner, target)
 		}
@@ -298,7 +332,7 @@ func routeOne(snap *Snapshot, targets, routable, order []Source, values map[Sour
 		Change:     change,
 		Target:     target,
 		Creates:    creates(change, defines),
-		ShadowedBy: shadowedAbove(values, order, target, segs),
+		ShadowedBy: shadowedAbove(values, r.order, target, segs),
 	}, nil
 }
 

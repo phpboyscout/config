@@ -81,6 +81,18 @@ func innerSensitiveLayer(inner Backend, source Source) bool {
 	return inner.Capabilities().Sensitive
 }
 
+// pathRefuser is a backend that some keys may not be written to, so routing
+// passes over it for them. Unexported for the reason [sensitiveWithholder] is.
+type pathRefuser interface {
+	refusesPath(path string, value any) bool
+}
+
+func innerRefusesPath(inner Backend, path string, value any) bool {
+	r, ok := inner.(pathRefuser)
+
+	return ok && r.refusesPath(path, value)
+}
+
 func forwardKeyCase(inner Backend, caseSensitive bool) error {
 	if b, ok := inner.(KeyCaseBinder); ok {
 		return b.BindKeyCase(caseSensitive)

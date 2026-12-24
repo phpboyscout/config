@@ -213,6 +213,8 @@ func joinBatch(p Pending, batch *fileBatch) {
 	switch staged := p.(type) {
 	case *filePending:
 		staged.batch = batch
+	case *filteredPending:
+		joinBatch(staged.Pending, batch)
 	case *nestedPending:
 		for _, inner := range staged.staged {
 			joinBatch(inner, batch)

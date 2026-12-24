@@ -774,14 +774,26 @@ func (s *Store) Plan(changes ...Change) (*Plan, error) {
 	// pre-write layers against a post-write snapshot and preview a target the
 	// apply would not choose — the drift this method promises cannot happen.
 	s.mu.Lock()
-	order := s.sourceOrder()
-	targets := writableOnly(order)
-	routable := routableOnly(order, s.pinOnlySources())
-	guard := s.leakGuard()
+	r := s.routes()
 	snap := s.current.Load()
 	s.mu.Unlock()
 
-	return route(snap, targets, routable, order, guard, changes)
+	return route(snap, r, changes)
+}
+
+// routes gathers what routing chooses between.
+//
+// The caller must hold the lock.
+func (s *Store) routes() routes {
+	order := s.sourceOrder()
+
+	return routes{
+		targets:  writableOnly(order),
+		routable: routableOnly(order, s.pinOnlySources()),
+		order:    order,
+		guard:    s.leakGuard(),
+		owners:   s.backendBySource(),
+	}
 }
 
 // Apply routes changes, writes them, and publishes the resulting snapshot.
@@ -855,10 +867,7 @@ func (s *Store) apply(ctx context.Context, changes []Change) (*WriteReport, bool
 
 	current := s.current.Load()
 
-	sources := s.sourceOrder()
-
-	plan, err := route(current, writableOnly(sources), routableOnly(sources, s.pinOnlySources()),
-		sources, s.leakGuard(), changes)
+	plan, err := route(current, s.routes(), changes)
 	if err != nil {
 		return nil, false, err
 	}

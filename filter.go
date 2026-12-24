@@ -2,6 +2,8 @@ package config
 
 import (
 	"context"
+	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -248,11 +250,6 @@ func (f *filtered) Load(ctx context.Context, below []Layer) ([]Layer, error) {
 		return nil, err
 	}
 
-	var (
-		out      []Layer
-		withheld []string
-	)
-
 	keys := f.binding.keys()
 
 	// filterValues stringifies non-string keys as it walks, so a collision
@@ -261,6 +258,25 @@ func (f *filtered) Load(ctx context.Context, below []Layer) ([]Layer, error) {
 	if _, _, err := normalised(layers, keys); err != nil {
 		return nil, err
 	}
+
+	out, withheld := f.filterLayers(layers)
+
+	f.mu.Lock()
+	f.withheld = withheld
+	f.mu.Unlock()
+
+	return out, nil
+}
+
+// filterLayers applies the rules to each layer, and lists the sensitive paths
+// that removed.
+func (f *filtered) filterLayers(layers []Layer) ([]Layer, []string) {
+	var (
+		out      []Layer
+		withheld []string
+	)
+
+	keys := f.binding.keys()
 
 	for _, layer := range layers {
 		kept, removed := filterValues(layer.Values, f.rules, nil, keys)
@@ -280,11 +296,25 @@ func (f *filtered) Load(ctx context.Context, below []Layer) ([]Layer, error) {
 		out = append(out, Layer{Source: layer.Source, Values: kept})
 	}
 
-	f.mu.Lock()
-	f.withheld = withheld
-	f.mu.Unlock()
+	return out, withheld
+}
 
-	return out, nil
+// refusesPath reports whether a Set would give this source a key the filter denies.
+func (f *filtered) refusesPath(path string, value any) bool {
+	if innerRefusesPath(f.inner, path, value) {
+		return true
+	}
+
+	keys := f.binding.keys()
+
+	leaves := writtenLeaves(keys, path, value)
+	if len(leaves) == 0 {
+		leaves = []string{path}
+	}
+
+	return slices.ContainsFunc(leaves, func(leaf string) bool {
+		return !f.rules.permits(keys.split(leaf), keys)
+	})
 }
 
 // withheldSensitive reports the sensitive paths this filter is hiding,
@@ -351,8 +381,35 @@ type filteredWritable struct {
 	write WritableBackend
 }
 
+// Prepare refuses a Set to a denied key, for a caller that did not come through
+// this package's routing.
 func (f *filteredWritable) Prepare(ctx context.Context, edits []Edit) (Pending, error) {
-	return f.write.Prepare(ctx, edits)
+	for _, e := range edits {
+		if !e.Remove && f.refusesPath(e.Path, e.Value) {
+			return nil, fmt.Errorf("%w: %q is denied by the filter on source %q", ErrInvalidTarget, e.Path, f.ID())
+		}
+	}
+
+	staged, err := f.write.Prepare(ctx, edits)
+	if err != nil {
+		return nil, err
+	}
+
+	return &filteredPending{Pending: staged, filter: f.filtered}, nil
+}
+
+// filteredPending is a staged write whose layers go through the filter, as they
+// do on a load.
+type filteredPending struct {
+	Pending
+
+	filter *filtered
+}
+
+func (p *filteredPending) Layers() []Layer {
+	out, _ := p.filter.filterLayers(p.Pending.Layers())
+
+	return out
 }
 
 type filteredWatchable struct {

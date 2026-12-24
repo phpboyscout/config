@@ -225,10 +225,10 @@ func TestBackendConformance_Filtered(t *testing.T) {
 			remote := newFakeRemote(seed)
 
 			wrap := func(r *fakeRemote) config.Backend {
-				// Allows everything the suite touches, so the filter is present
-				// and doing work without hiding what is under test.
+				// A deny rule rather than an allow list: the suite invents keys,
+				// and a filter refuses to write one it does not allow.
 				return config.Filtered(newRemoteBackend(r, "app/"),
-					config.Allow("server.**", "level"))
+					config.Deny("hidden.**"))
 			}
 
 			return wrap(remote), &suiteControl{remote: remote, reopen: wrap}

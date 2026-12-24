@@ -64,9 +64,17 @@ re-expose something explicitly denied.
 The layer simply does not carry it. Reads fall through to whatever lower layer defines
 it, and if nothing does, the key is absent exactly as though the backend never held it.
 
-Writes follow from that without a special case: routing skips a backend that defines
-nothing for a key, so a write to a denied key lands in the next writable layer down. That
-is what *"this backend does not own this key"* should mean. If a denied key should be
+Writes follow the same rule: routing passes over a backend that denies the key, so the
+write lands in the next writable layer. That is what *"this backend does not own this
+key"* should mean. Three cases follow from it:
+
+- With no other writable layer, the write fails with `ErrNoWritableLayer`.
+- Pinning a denied key to the filtered backend with `config.To` fails with
+  `ErrInvalidTarget`.
+- A section counts as denied if any key inside it is. Set the permitted keys one by one
+  to write them here.
+
+`Remove` works on anything the filtered backend shows you. If a denied key should be
 refused and reported instead, use [`Constrained`](compose-schemas.md#bound-what-a-source-may-contribute).
 
 !!! warning "This is a visibility bound, not a security control"

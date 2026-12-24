@@ -376,8 +376,11 @@ func (n *nestedWritable) Prepare(ctx context.Context, edits []Edit) (Pending, er
 		edit.Path = n.inner.respell(edit.Target, edit.Path)
 		respelt[i] = edit
 	}
+
+	snap := n.inner.current.Load()
 	n.inner.mu.Unlock()
 
+	inner := routes{owners: owners}
 	grouped := map[string][]Edit{}
 	backends := map[string]WritableBackend{}
 	order := []string{}
@@ -389,6 +392,11 @@ func (n *nestedWritable) Prepare(ctx context.Context, edits []Edit) (Pending, er
 		if !ok {
 			return nil, fmt.Errorf("%w: %s → %q is not a layer of the nested store",
 				ErrInvalidTarget, n.id, edit.Target)
+		}
+
+		if inner.refuses(snap, edit.Target, Change{Path: edit.Path, Value: edit.Value, Remove: edit.Remove}) {
+			return nil, fmt.Errorf("%w: %q is denied by the filter on source %q",
+				ErrInvalidTarget, edit.Path, edit.Target)
 		}
 
 		writable, ok := owner.(WritableBackend)
