@@ -3,6 +3,7 @@ package config
 import (
 	"maps"
 	"reflect"
+	"slices"
 	"strings"
 
 	"gitlab.com/phpboyscout/go/errors"
@@ -103,17 +104,21 @@ func (s *StructSchema) Fields() map[string]FieldSchema {
 }
 
 // parseStructTags walks a struct type and extracts schema fields from tags.
-func parseStructTags(t reflect.Type, prefix string, keys keyCase) map[string]FieldSchema {
-	if t.Kind() == reflect.Pointer {
-		t = t.Elem()
-	}
+// walking holds the types on the way here, so one that leads back to itself ends.
+func parseStructTags(t reflect.Type, prefix string, keys keyCase, walking ...reflect.Type) map[string]FieldSchema {
+	t = pointedTo(t)
 
 	fields := make(map[string]FieldSchema)
+	if slices.Contains(walking, t) {
+		return fields
+	}
+
+	walking = append(walking, t)
 
 	for _, f := range reflect.VisibleFields(t) {
 		configKey := f.Tag.Get("config")
 		if configKey == "" || configKey == "-" {
-			recurseUntaggedStruct(f, prefix, fields, keys)
+			maps.Copy(fields, parseUntaggedStruct(f, prefix, keys, walking))
 
 			continue
 		}
@@ -128,21 +133,26 @@ func parseStructTags(t reflect.Type, prefix string, keys keyCase) map[string]Fie
 	return fields
 }
 
-// recurseUntaggedStruct handles struct fields that lack a config tag by recursing into them.
-func recurseUntaggedStruct(f reflect.StructField, prefix string, fields map[string]FieldSchema, keys keyCase) {
-	if f.Type.Kind() != reflect.Struct {
-		return
+// parseUntaggedStruct reads a struct field that has no config tag as a section
+// named for the field, or as part of its parent when embedded.
+func parseUntaggedStruct(f reflect.StructField, prefix string, keys keyCase, walking []reflect.Type) map[string]FieldSchema {
+	if pointedTo(f.Type).Kind() != reflect.Struct {
+		return nil
 	}
 
-	if f.Anonymous {
-		maps.Copy(fields, parseStructTags(f.Type, prefix, keys))
-
-		return
+	if !f.Anonymous {
+		prefix = joinPath(prefix, keys.key(f.Name))
 	}
 
-	sub := joinPath(prefix, keys.key(f.Name))
+	return parseStructTags(f.Type, prefix, keys, walking...)
+}
 
-	maps.Copy(fields, parseStructTags(f.Type, sub, keys))
+func pointedTo(t reflect.Type) reflect.Type {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+
+	return t
 }
 
 // buildFieldSchema constructs a FieldSchema from struct field tags.

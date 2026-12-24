@@ -80,6 +80,7 @@ contributes depends on whether it is embedded:
 | Field | Result |
 |---|---|
 | Named struct field `Server Inner` | Its lower-cased field name becomes a key prefix: `server.…`. In a case-sensitive store, the name as written: `Server.…`. |
+| Pointer to a struct `Server *Inner` | The same as the struct itself, so a `required` key inside is required. A type that leads back to itself is walked once. |
 | Embedded (anonymous) struct `Emb` | Merged into the parent with **no** prefix. |
 | Non-struct field with no `config` tag | Skipped entirely. |
 
