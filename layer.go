@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"iter"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -297,7 +298,7 @@ func cloneValues(v any) any {
 			return out
 		}
 
-		return v
+		return copyTyped(v)
 	}
 
 	out := make(map[string]any, len(m))
@@ -306,6 +307,52 @@ func cloneValues(v any) any {
 	}
 
 	return out
+}
+
+// copyTyped copies a list or map of a type of its own, such as []string, that a
+// backend supplied. Anything else is returned as it is.
+func copyTyped(v any) any {
+	switch v.(type) {
+	case nil, string, bool, int, int64, uint64, float64:
+		return v
+	}
+
+	return copyReflected(reflect.ValueOf(v)).Interface()
+}
+
+func copyReflected(v reflect.Value) reflect.Value {
+	switch v.Kind() { //nolint:exhaustive // only these can share what they hold
+	case reflect.Interface:
+		if v.IsNil() {
+			return v
+		}
+
+		return copyReflected(v.Elem())
+	case reflect.Slice:
+		if v.IsNil() {
+			return v
+		}
+
+		out := reflect.MakeSlice(v.Type(), v.Len(), v.Len())
+		for i := range v.Len() {
+			out.Index(i).Set(copyReflected(v.Index(i)))
+		}
+
+		return out
+	case reflect.Map:
+		if v.IsNil() {
+			return v
+		}
+
+		out := reflect.MakeMapWithSize(v.Type(), v.Len())
+		for key, value := range v.Seq2() {
+			out.SetMapIndex(key, copyReflected(value))
+		}
+
+		return out
+	default:
+		return v
+	}
 }
 
 // cloneMap deep-copies a value map.
@@ -495,9 +542,7 @@ func normaliseNested(v any, at string, keys keyCase) (any, keySpelling, error) {
 		return out, nil, nil
 	}
 
-	// Only a scalar reaches here — maps and sequences are handled above — and a
-	// scalar is already a value, so there is nothing to copy.
-	return v, nil, nil
+	return copyTyped(v), nil, nil
 }
 
 // respell rewrites a dotted path into the spelling a layer's source uses, for
