@@ -955,7 +955,7 @@ func (s *Store) apply(ctx context.Context, changes []Change) (*WriteReport, bool
 
 	batch := shareBatch(pending)
 
-	if err := commitAll(ctx, pending, order); err != nil {
+	if err := s.commitAll(ctx, pending, order, plan); err != nil {
 		return nil, false, err
 	}
 
@@ -1064,46 +1064,88 @@ func verifyAll(ctx context.Context, pending map[string]Pending, order []string) 
 // narrows the window in which a partially applied set can be observed to the
 // duration of the renames, and it fails in the safe direction: everything
 // likely to go wrong has already happened during prepare.
-func commitAll(ctx context.Context, pending map[string]Pending, order []string) error {
-	committed := make([]Pending, 0, len(pending))
-
+func (s *Store) commitAll(ctx context.Context, pending map[string]Pending, order []string, plan *Plan) error {
 	// Ordered, not by map iteration. D14 commits sequentially so that a failure
 	// leaves an "everything up to N succeeded" prefix; a random order forfeits
 	// exactly that property, because which targets committed before the failure
 	// would vary between runs and the error could not name a stable set.
-	for _, id := range order {
-		p := pending[id]
-		if err := p.Commit(ctx); err != nil {
-			rollbackErr := rollbackAll(ctx, committed)
-			discardAll(ctx, pending)
+	for i, id := range order {
+		err := pending[id].Commit(ctx)
+		if err == nil {
+			continue
+		}
 
-			if rollbackErr != nil {
-				// The caller must never be left guessing what is in which
-				// state, so say so explicitly rather than returning the
-				// original error alone.
-				return fmt.Errorf("%w: %s failed (%w) and rolling back the rest failed: %w",
-					ErrPartialCommit, id, err, rollbackErr)
-			}
+		stuck := rollbackAll(ctx, pending, order[:i])
+		discardAll(ctx, pending)
 
+		if len(stuck) == 0 && !errors.Is(err, ErrPartialCommit) {
 			return err
 		}
 
-		committed = append(committed, p)
+		return partialCommit(err, order, i, stuck, s.keysBySource(plan))
 	}
 
 	return nil
 }
 
-func rollbackAll(ctx context.Context, committed []Pending) error {
-	var firstErr error
+// rollbackAll undoes every committed source, returning the ones it couldn't.
+func rollbackAll(ctx context.Context, pending map[string]Pending, committed []string) map[string]error {
+	stuck := map[string]error{}
 
-	for _, p := range committed {
-		if err := p.Rollback(ctx); err != nil && firstErr == nil {
-			firstErr = err
+	for _, id := range committed {
+		if err := pending[id].Rollback(ctx); err != nil {
+			stuck[id] = err
 		}
 	}
 
-	return firstErr
+	return stuck
+}
+
+// partialCommit accounts for every source in a write that failed at order[at],
+// because the caller must never be left guessing what is in which state.
+func partialCommit(cause error, order []string, at int, stuck map[string]error, keys map[string][]string) error {
+	failed := sourceAndKeys(order[at], keys)
+
+	return accountFor(fmt.Errorf("%w: writing %s failed: %w", ErrPartialCommit, failed, cause), order, at, stuck, keys)
+}
+
+// accountFor adds to err the state of every source but the one that failed, at
+// order[at]. An at past the end means that every source was written.
+func accountFor(err error, order []string, at int, stuck map[string]error, keys map[string][]string) error {
+	for i, id := range order {
+		name := sourceAndKeys(id, keys)
+
+		switch {
+		case i == at:
+		case i > at:
+			err = fmt.Errorf("%w; %s was never written", err, name)
+		case stuck[id] != nil:
+			err = fmt.Errorf("%w; %s was written and could not be put back: %w", err, name, stuck[id])
+		default:
+			err = fmt.Errorf("%w; %s was put back", err, name)
+		}
+	}
+
+	return err
+}
+
+func sourceAndKeys(id string, keys map[string][]string) string {
+	return fmt.Sprintf("%s (%s)", id, strings.Join(keys[id], ", "))
+}
+
+// keysBySource lists the paths a plan writes, by the ID of the backend it
+// writes them to.
+func (s *Store) keysBySource(plan *Plan) map[string][]string {
+	owners := s.backendBySource()
+	keys := map[string][]string{}
+
+	for _, op := range plan.Operations {
+		if backend, ok := owners[op.Target]; ok {
+			keys[backend.ID()] = append(keys[backend.ID()], op.Change.Path)
+		}
+	}
+
+	return keys
 }
 
 func discardAll(ctx context.Context, pending map[string]Pending) {

@@ -409,10 +409,11 @@ func (n *nestedWritable) Prepare(ctx context.Context, edits []Edit) (Pending, er
 	}
 
 	grouped := map[string][]Edit{}
+	keys := map[string][]string{}
 	backends := map[string]WritableBackend{}
 	order := []string{}
 
-	for _, edit := range respelt {
+	for i, edit := range respelt {
 		owner := owners[edit.Target]
 
 		writable, ok := owner.(WritableBackend)
@@ -428,6 +429,7 @@ func (n *nestedWritable) Prepare(ctx context.Context, edits []Edit) (Pending, er
 		}
 
 		grouped[id] = append(grouped[id], edit)
+		keys[id] = append(keys[id], edits[i].Path)
 	}
 
 	staged := make([]Pending, 0, len(order))
@@ -443,8 +445,10 @@ func (n *nestedWritable) Prepare(ctx context.Context, edits []Edit) (Pending, er
 		staged = append(staged, p)
 	}
 
-	return &nestedPending{aggregate: n, staged: staged, ids: order}, nil
+	return &nestedPending{aggregate: n, staged: staged, ids: order, keys: keys}, nil
 }
+
+var errNestedRollback = errors.New("undoing the nested write failed")
 
 // nestedPending is the staged writes of one or more inner backends, presented
 // as a single Pending.
@@ -457,6 +461,7 @@ type nestedPending struct {
 	aggregate *nestedWritable
 	staged    []Pending
 	ids       []string
+	keys      map[string][]string // the paths written, by inner backend ID
 	committed []Pending
 }
 
@@ -533,35 +538,51 @@ func (p *nestedPending) Verify(ctx context.Context) error {
 // would leave the first one's write in place and report failure.
 func (p *nestedPending) Commit(ctx context.Context) error {
 	for i, staged := range p.staged {
-		if err := staged.Commit(ctx); err != nil {
-			commitErr := p.wrap(i, err)
+		err := staged.Commit(ctx)
+		if err == nil {
+			p.committed = append(p.committed, staged)
 
-			if rollbackErr := p.Rollback(ctx); rollbackErr != nil {
-				return fmt.Errorf("%w (rolling back the inner writes that had "+
-					"already landed also failed: %w)", commitErr, rollbackErr)
-			}
-
-			return commitErr
+			continue
 		}
 
-		p.committed = append(p.committed, staged)
+		stuck := p.undo(ctx)
+		if len(stuck) == 0 && !errors.Is(err, ErrPartialCommit) {
+			// The outer store may yet fail to undo its own sources, and its
+			// ErrPartialCommit then has to account for these.
+			err = fmt.Errorf("%s → writing %s failed: %w", p.aggregate.id, sourceAndKeys(p.ids[i], p.keys), err)
+
+			return accountFor(err, p.ids, i, nil, p.keys)
+		}
+
+		return fmt.Errorf("%s → %w", p.aggregate.id, partialCommit(err, p.ids, i, stuck, p.keys))
 	}
 
 	return nil
 }
 
 func (p *nestedPending) Rollback(ctx context.Context) error {
-	var failed error
+	stuck := p.undo(ctx)
+	if len(stuck) == 0 {
+		return nil
+	}
 
-	for i := len(p.committed) - 1; i >= 0; i-- {
-		if err := p.committed[i].Rollback(ctx); err != nil && failed == nil {
-			failed = err
+	return fmt.Errorf("%s → %w", p.aggregate.id,
+		accountFor(errNestedRollback, p.ids, len(p.ids), stuck, p.keys))
+}
+
+// undo rolls back every committed inner write, returning the ones it couldn't.
+func (p *nestedPending) undo(ctx context.Context) map[string]error {
+	stuck := map[string]error{}
+
+	for i, committed := range slices.Backward(p.committed) {
+		if err := committed.Rollback(ctx); err != nil {
+			stuck[p.ids[i]] = err
 		}
 	}
 
 	p.committed = nil
 
-	return failed
+	return stuck
 }
 
 func (p *nestedPending) Discard(ctx context.Context) error {

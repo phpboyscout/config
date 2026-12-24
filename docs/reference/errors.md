@@ -195,7 +195,8 @@ Reload, re-plan against the new state, and retry.
 
 You also get it after a rejected reload, for each source whose new content the store read
 but did not publish. If that content is what makes the configuration invalid, reloading
-fails again until it is fixed. Correct the file directly, or build a new store over it:
+fails again until it is fixed, and the running store cannot be used to repair it. Correct
+the file directly, or build a new store over it:
 `NewStore` returns a usable store alongside `ErrInvalidConfig`.
 
 ### `ErrPartialCommit`
@@ -203,8 +204,20 @@ fails again until it is fixed. Correct the file directly, or build a new store o
 `config: commit partially applied`
 
 Returned when a write spanning several sources failed partway through and the already
-committed parts could not be fully rolled back. The message always names what is in which
-state; a caller is never left guessing.
+committed parts could not be fully rolled back. The message accounts for every source in the
+write, with the keys that were going to it: the one whose write failed, each one that was
+written and could not be put back, each one that was put back, and each one that was never
+written.
+
+A nested store's own sources are listed in the same way, after its name. If one of them
+fails, they are listed even when the rest were put back. That error is only an
+`ErrPartialCommit` if some source, nested or not, was left written.
+
+Whether somebody else's change survives being put back depends on the source. A file is
+restored to what it held before the write without looking at it first, so an edit made in
+between is lost, and nothing reports it. Some adapters for remote stores do look. Azure App
+Configuration, for example, leaves a setting alone if it has changed since the write, and
+reports it here.
 
 There is no automatic recovery. Read the message, inspect the named sources, and reconcile
 by hand.

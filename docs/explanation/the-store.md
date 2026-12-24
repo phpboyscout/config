@@ -228,7 +228,7 @@ Each of these is a real edge:
   the location.
 - **Cross-backend atomicity.** A change set that spans several backends is committed one
   at a time, in a fixed order, and undone if one commit fails. If the undo fails too, the
-  error wraps `ErrPartialCommit` and names the target whose commit failed. There is no
+  error wraps `ErrPartialCommit` and says what state each source is in. There is no
   journal, so a change spanning a file and a remote parameter store cannot be made
   atomic.
 - **YAML's own multi-document semantics.** This module treats a document as a layer and
