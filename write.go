@@ -146,6 +146,8 @@ type filePendingState struct {
 	// points at when it is a symlink.
 	target   string
 	tempPath string
+	// was is the file being replaced, nil where there is none.
+	was fs.FileInfo
 	// staged on disk already, so Commit has only the rename left.
 	onDisk bool
 	// batch is shared by every file one Apply writes.
@@ -346,7 +348,10 @@ func (p *filePending) stage() error {
 		}
 	}
 
-	if err := p.backend.fs.WriteFile(p.tempPath, p.staged, p.mode()); err != nil {
+	// A failure leaves was nil, and the new file private.
+	p.was, _ = p.backend.fs.Stat(p.target)
+
+	if err := p.write(p.tempPath, p.staged); err != nil {
 		return fmt.Errorf("config: staging %s: %w", p.backend.path, err)
 	}
 
@@ -355,24 +360,22 @@ func (p *filePending) stage() error {
 	return nil
 }
 
-// mode is the permission set the committed file should carry.
+// write creates a file to rename over the target, like the one it replaces.
 //
 // A file this module creates is owner-only, because configuration routinely
 // holds credentials and inheriting a permissive default would leak them. A file
-// that already exists keeps whatever mode its owner chose — that is their
-// decision, not ours, and staging through a temporary file must not quietly
-// tighten it.
-func (p *filePending) mode() fs.FileMode {
-	if !p.existed {
-		return configFileMode
+// that already exists keeps the mode, owner and group it was given, as far as
+// this process may set them.
+func (p *filePending) write(name string, data []byte) error {
+	if p.was == nil {
+		return p.backend.fs.WriteFile(name, data, configFileMode)
 	}
 
-	info, err := p.backend.fs.Stat(p.target)
-	if err != nil {
-		return configFileMode
+	if lookalike, ok := p.backend.fs.(lookalikeWriter); ok {
+		return lookalike.writeLike(name, data, p.was)
 	}
 
-	return info.Mode().Perm()
+	return p.backend.fs.WriteFile(name, data, p.was.Mode().Perm())
 }
 
 // Rollback restores what was there before the commit.
@@ -398,7 +401,7 @@ func (p *filePending) Rollback(_ context.Context) error {
 	// a crash can leave half done.
 	temp := stagingPath(p.target)
 
-	err := p.backend.fs.WriteFile(temp, p.original, p.mode())
+	err := p.write(temp, p.original)
 	if err == nil {
 		err = p.backend.fs.Rename(temp, p.target)
 	}

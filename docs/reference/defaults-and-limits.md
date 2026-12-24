@@ -72,7 +72,8 @@ files, by writing them atomically or by keeping settings that change together in
 | Thing | Value | Notes |
 |---|---|---|
 | Mode of a config file this module **creates** | `0600` | Owner-only. Configuration routinely holds credentials, so a permissive default would leak them. |
-| Mode of a config file that **already exists** | Unchanged | Whatever mode its owner chose is their decision. Staging through a temporary file must not quietly tighten it. |
+| Mode of a config file that **already exists** | Unchanged, whatever the umask | Whatever mode its owner chose is their decision. This holds for `config.OS()` and `config.Dir()`; another filesystem decides for itself what to do with the mode it is given. |
+| Owner and group of a config file that **already exists** | Kept where this process may set them | Each write makes a new file. Only root can give one to another owner, and you can only give it a group you are in. If the group can't be kept, the new group gets only the access everybody has. Access control lists and extended attributes aren't kept. |
 | Mode of a directory this module creates | `0750` | Created only when writing into a directory that does not exist yet. |
 | Staging file name | `<target>.<random>.yamldoc-tmp` | Written beside the target and renamed over it. Unique per write, so no two writers stage over each other, in one process or in several. |
 | Symbolic-link hops followed before writing | `40`, as on Linux | A configuration file managed by a dotfile tool is routinely a symlink into a tracked repository, and a rename would replace the link rather than write through it. |
