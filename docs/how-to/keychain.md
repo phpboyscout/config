@@ -121,7 +121,36 @@ store.Apply(ctx, config.Set("platforms.instagram.access_token", token))
 
 **A first token goes into the keychain**, even when it holds nothing yet, because the keychain is
 the highest-precedence *writable* layer and [a new key lands in the highest-precedence writable
-target](../explanation/backends.md). No pinning, no branching on whether a keychain exists.
+target](../explanation/backends.md). No pinning, no branching on whether a keychain exists. This holds
+only while the file has no copy of the token.
+
+### Move a token out of the file
+
+A refreshed value goes back to wherever its key is already defined. A token that starts in the config
+file is therefore kept there, in plain text, until you move it. Name the keychain once to move it, then
+delete the key from the file:
+
+```go
+const path = "platforms.instagram.access_token"
+
+// Only move the file's own token. Another source, such as an environment variable, may
+// override it, and then that value would be moved and the file's token deleted.
+if from, _ := store.View().Origin(path); from.Name != "config.yaml" {
+	return fmt.Errorf("%s doesn't come from config.yaml, so nothing was moved", path)
+}
+
+// The keychain comes first, so that a failure leaves the file's copy in place.
+if _, err := store.Apply(ctx, config.Set(path, store.View().GetString(path), config.To("keychain:myapp"))); err != nil {
+	return err
+}
+
+if _, err := store.Apply(ctx, config.Remove(path, config.To("config.yaml"))); err != nil {
+	return err
+}
+```
+
+From then on, a refresh goes to the keychain. Backups and version control may still hold the old file,
+so get a new token if anyone else can read those.
 
 Two consequences follow from what a keychain is:
 
@@ -197,7 +226,8 @@ config.WithBackend(configkeychain.New(                       // was KeychainServ
 config.WithEnv("MYAPP"),                                     // was EnvVar
 ```
 
-Reads resolve in the same order, and `Explain` can now say which layer answered.
+Reads resolve in the same order, and `Explain` can now say which layer answered. A token
+already in the config file has to be [moved out of it](#move-a-token-out-of-the-file) first.
 
 The write is where the two ladders differ, and it is worth checking which one you have. keryx's
 `Save` falls back to writing the token into the config file when no keychain is available; that
