@@ -487,12 +487,23 @@ func sensitiveDefiner(values map[Source]map[string]any, order []Source, sensitiv
 			continue
 		}
 
-		if _, ok := lookup(values[src], segs); ok {
+		if _, ok := lookup(values[src], segs); ok || holdsDotted(values[src], segs) {
 			return src, true
 		}
 	}
 
 	return Source{}, false
+}
+
+// holdsDotted reports whether a key with a dot in its own name spells out the
+// path or lies beneath it. No lookup can reach one, but a secrets backend may
+// hold it all the same.
+func holdsDotted(values map[string]any, segs []string) bool {
+	path := strings.Join(segs, ".")
+
+	return slices.ContainsFunc(leafPaths(values, nil), func(leaf string) bool {
+		return leaf == path || strings.HasPrefix(leaf, path+".")
+	})
 }
 
 // indexLayers maps each source to the values it contributed, so shadow
