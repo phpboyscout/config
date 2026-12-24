@@ -138,7 +138,7 @@ func TestObserveSection_NilBinderReturnsAnEmptySection(t *testing.T) {
 
 // Tag translation has to reach a struct wherever it sits. Stopping at the first
 // non-struct meant an element inside a list decoded as its zero value —
-// silently, with no error, which is the exact failure translateKeys exists to
+// silently, with no error, which is the exact failure structFields exists to
 // remove.
 func TestUnmarshal_TranslatesTagsInsideCollections(t *testing.T) {
 	t.Parallel()

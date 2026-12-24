@@ -2,6 +2,7 @@ package config
 
 import (
 	"reflect"
+	"slices"
 )
 
 // Section is the result of unmarshalling an optional configuration section.
@@ -45,7 +46,9 @@ func MustUnmarshalSection[T any](cfg Reader, key string) Section[T] {
 	return section
 }
 
-func targetHasResolvedFields(cfg Reader, prefix string, typ reflect.Type, keys keyCase) bool {
+// targetHasResolvedFields reports whether anything of type typ is configured at
+// prefix. walking holds the structs on the way here, so one that holds itself ends.
+func targetHasResolvedFields(cfg Reader, prefix string, typ reflect.Type, keys keyCase, walking ...reflect.Type) bool {
 	if typ == nil {
 		return false
 	}
@@ -56,52 +59,27 @@ func targetHasResolvedFields(cfg Reader, prefix string, typ reflect.Type, keys k
 		return cfg.IsSet(prefix)
 	}
 
-	for i := range typ.NumField() {
-		if fieldIsResolved(cfg, prefix, typ.Field(i), keys) {
-			return true
-		}
-	}
-
-	return false
-}
-
-// fieldIsResolved reports whether one struct field has a value configured under
-// any spelling the decoder would accept.
-//
-// Every spelling, because "is this section configured" and "which key do I read
-// it from" have to be the same question. Testing only one meant a field written
-// under an alias reported the section absent, and the caller silently received
-// a zero value the decoder would have filled in.
-func fieldIsResolved(cfg Reader, prefix string, field reflect.StructField, keys keyCase) bool {
-	if field.PkgPath != "" {
+	if slices.Contains(walking, typ) {
 		return false
 	}
 
-	canonical, aliases, inline, skip := fieldKeys(field, keys)
-	if skip {
-		return false
-	}
+	walking = append(walking, typ)
 
-	if inline {
-		return targetHasResolvedFields(cfg, prefix, field.Type, keys)
-	}
-
-	if resolvedUnder(cfg, prefix, canonical, field.Type, keys) {
-		return true
-	}
-
-	for _, alias := range aliases {
-		if resolvedUnder(cfg, prefix, alias, field.Type, keys) {
-			return true
-		}
-	}
-
-	return false
+	return slices.ContainsFunc(structFields(typ, keys), func(f structField) bool {
+		return f.isResolved(cfg, prefix, keys, walking)
+	})
 }
 
-// resolvedUnder reports whether one spelling of a field has a value.
-func resolvedUnder(cfg Reader, prefix, name string, typ reflect.Type, keys keyCase) bool {
-	key := joinPath(prefix, name)
+// isResolved reports whether a field has a value under any key the decoder would
+// read it from.
+func (f structField) isResolved(cfg Reader, prefix string, keys keyCase, walking []reflect.Type) bool {
+	if f.flattened {
+		return targetHasResolvedFields(cfg, prefix, f.typ, keys, walking...)
+	}
 
-	return cfg.IsSet(key) || targetHasResolvedFields(cfg, key, typ, keys)
+	return slices.ContainsFunc(f.names, func(name string) bool {
+		key := joinPath(prefix, name)
+
+		return cfg.IsSet(key) || targetHasResolvedFields(cfg, key, f.typ, keys, walking...)
+	})
 }

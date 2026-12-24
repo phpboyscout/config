@@ -190,7 +190,10 @@ Section decoding reads a different set, in this order of specificity:
 1. `mapstructure:"name"` wins outright. `mapstructure:"-"` skips the field.
 2. `yaml:"name"` is honoured as an alias when it differs from the above.
 3. `json:"name"` is honoured as an alias when it differs from the above.
-4. The **lower-cased field name**, when no tag names it.
+4. The **lower-cased field name**, when no key any of its tags names is there. A field tagged with
+   `mapstructure` never falls back to its name, and neither does one whose name another field's
+   tag uses. So `Host` tagged `yaml:"name"` beside `Name` tagged `yaml:"host"` reads each value
+   where its tag says.
 
 In a store that folds keys, each name is then matched against keys in any case, by the same
 lower-casing the store compares keys with. In a store
@@ -211,8 +214,12 @@ silently, with no error.
 | `yaml:",inline"` | The same. `yaml` and `json` call it *inline*; `mapstructure` calls it *squash*. |
 | `json:",inline"` | The same. |
 
-An embedded struct with no tag at all is also squashed, matching what `yaml` and `json` do by
-default.
+The three work on a field you've named as well as on an embedded one.
+
+An embedded struct, or a pointer to one, is also squashed when no tag names it. One that a tag
+does name, such as `yaml:"common"`, is read from the section of that name and not from its
+parent's keys. A pointer to an embedded struct stays nil when none of its fields is set. If the
+struct embeds itself, directly or through another, the inner one is left alone.
 
 ### Types that decode from text without help
 

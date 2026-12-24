@@ -282,19 +282,26 @@ func decodeInto(input, target any, keys keyCase) error {
 		return fmt.Errorf("%w: result must be addressable — target pointer is nil", ErrInvalidTarget)
 	}
 
-	input = translateKeys(input, t, keys)
+	decoder, err := newDecoder(target, keys)
+	if err != nil {
+		return fmt.Errorf("config: building decoder: %w", err)
+	}
 
-	decoder, err := mapstructure.NewDecoder(&mapstructure.DecoderConfig{
+	if err := decoder.Decode(input); err != nil {
+		return fmt.Errorf("config: decoding: %w", err)
+	}
+
+	return nil
+}
+
+func newDecoder(target any, keys keyCase) (*mapstructure.Decoder, error) {
+	return mapstructure.NewDecoder(&mapstructure.DecoderConfig{
 		Result:           target,
-		MatchName:        matchName(keys),
 		WeaklyTypedInput: true,
-		// An embedded struct's fields belong to its parent. yaml and json both
-		// treat them that way by default, and a struct shared with either is
-		// embedded expecting exactly that — so without this the decoder looked
-		// for a nested key named after the embedded type, found nothing, and
-		// left every inherited field at its zero value with no error.
-		Squash:   true,
-		Metadata: nil,
+		// structKeysHook has already applied the Store's rule. The default,
+		// strings.EqualFold, equates keys the Store holds to be different.
+		// Spec 0015 D6.
+		MatchName: func(mapKey, fieldName string) bool { return mapKey == fieldName },
 		// Configuration arrives as text, so the decoder is told how to read
 		// the types a configuration file actually holds. The last hook is the
 		// one that future-proofs this: any type implementing
@@ -312,212 +319,9 @@ func decodeInto(input, target any, keys keyCase) error {
 			mapstructure.StringToURLHookFunc(),
 			mapstructure.StringToTimeLocationHookFunc(),
 			mapstructure.TextUnmarshallerHookFunc(),
+			structKeysHook(keys),
 		),
 	})
-	if err != nil {
-		return fmt.Errorf("config: building decoder: %w", err)
-	}
-
-	if err := decoder.Decode(input); err != nil {
-		return fmt.Errorf("config: decoding: %w", err)
-	}
-
-	return nil
-}
-
-// translateKeys rewrites input keys onto the names the struct decoder expects.
-//
-// Configuration structs in the wild are tagged three ways. A type shared with
-// an API carries `json`, one shared with a YAML document carries `yaml`, and
-// one written for this library carries `mapstructure`. Honouring only the last
-// would mean a field tagged either of the other two decodes as its zero value
-// — silently, with no error, which is the failure mode this module exists to
-// remove.
-//
-// So all three are honoured, in that order of specificity: an explicit
-// mapstructure tag wins, then yaml, then json, then the field name itself.
-func translateKeys(input any, target reflect.Type, keys keyCase) any {
-	target = deref(target)
-	if target == nil {
-		return input
-	}
-
-	// A collection carries the translation down to what it holds. Stopping at
-	// the first non-struct meant a struct inside a list or a map was never
-	// visited, so a field in it spelled with a yaml or json tag decoded as its
-	// zero value — silently, and with no error, which is precisely the failure
-	// this function exists to remove.
-	if translated, handled := translateCollection(input, target, keys); handled {
-		return translated
-	}
-
-	values, ok := asStringMap(input)
-	if !ok {
-		return input
-	}
-
-	if target.Kind() != reflect.Struct {
-		return input
-	}
-
-	out := make(map[string]any, len(values))
-	for k, v := range values {
-		out[k] = v
-	}
-
-	for i := range target.NumField() {
-		out = translateField(out, target.Field(i), keys)
-	}
-
-	return out
-}
-
-// translateField resolves one struct field's aliases within a value map and
-// carries translation into whatever that field holds.
-func translateField(out map[string]any, field reflect.StructField, keys keyCase) map[string]any {
-	if !field.IsExported() {
-		return out
-	}
-
-	canonical, aliases, squash, skip := fieldKeys(field, keys)
-	if skip {
-		return out
-	}
-
-	if squash {
-		// A squashed struct's fields live at this level, so its aliases have to
-		// be resolved here too.
-		squashed, _ := asStringMap(translateKeys(out, field.Type, keys))
-
-		return squashed
-	}
-
-	resolveAlias(out, canonical, aliases, keys)
-
-	if nested, present := out[canonical]; present {
-		out[canonical] = translateKeys(nested, field.Type, keys)
-	}
-
-	return out
-}
-
-// translateCollection carries translation into a slice, array or map, and
-// reports whether the target was a collection at all.
-func translateCollection(input any, target reflect.Type, keys keyCase) (any, bool) {
-	switch target.Kind() {
-	case reflect.Slice, reflect.Array:
-		items, ok := input.([]any)
-		if !ok {
-			return input, true
-		}
-
-		out := make([]any, len(items))
-		for i, item := range items {
-			out[i] = translateKeys(item, target.Elem(), keys)
-		}
-
-		return out, true
-
-	case reflect.Map:
-		entries, ok := asStringMap(input)
-		if !ok {
-			return input, true
-		}
-
-		out := make(map[string]any, len(entries))
-		for k, v := range entries {
-			out[k] = translateKeys(v, target.Elem(), keys)
-		}
-
-		return out, true
-
-	default:
-		return nil, false
-	}
-}
-
-// resolveAlias moves a value written under an alias to the canonical key.
-//
-// In a folded Store a tag is written in whatever case its author chose, while
-// every key reaching here is already lower case, so the alias is folded before
-// comparing. In an exact Store both keep their spelling.
-func resolveAlias(values map[string]any, canonical string, aliases []string, keys keyCase) {
-	if _, ok := values[canonical]; ok {
-		return
-	}
-
-	for _, alias := range aliases {
-		want := keys.key(alias)
-
-		for key, v := range values {
-			if keys.key(key) == want {
-				values[canonical] = v
-
-				return
-			}
-		}
-	}
-}
-
-// fieldKeys reports the key a field decodes from, the alternative spellings
-// that should also match, and whether it is squashed or skipped.
-func fieldKeys(field reflect.StructField, keys keyCase) (canonical string, aliases []string, squash, skip bool) {
-	mapTag, mapOpts := splitTag(field.Tag.Get("mapstructure"))
-	if mapTag == "-" {
-		return "", nil, false, true
-	}
-
-	// mapstructure calls it squash; yaml and json both call it inline. A struct
-	// shared with either — which is the whole reason the other tags are
-	// honoured — embeds with ",inline", and treating that as an ordinary field
-	// sent the decoder looking for a nested key that does not exist, so every
-	// embedded field decoded as its zero value with no error.
-	if mapOpts["squash"] || isInlined(field, "yaml") || isInlined(field, "json") {
-		return "", nil, true, false
-	}
-
-	canonical = mapTag
-	if canonical == "" {
-		canonical = keys.key(field.Name)
-	}
-
-	for _, name := range []string{"yaml", "json"} {
-		if tag, _ := splitTag(field.Tag.Get(name)); tag != "" && tag != "-" && tag != canonical {
-			aliases = append(aliases, tag)
-		}
-	}
-
-	return canonical, aliases, false, false
-}
-
-func splitTag(tag string) (name string, opts map[string]bool) {
-	parts := strings.Split(tag, ",")
-	opts = map[string]bool{}
-
-	for _, o := range parts[1:] {
-		opts[o] = true
-	}
-
-	return parts[0], opts
-}
-
-func deref(t reflect.Type) reflect.Type {
-	for t != nil && t.Kind() == reflect.Pointer {
-		t = t.Elem()
-	}
-
-	return t
-}
-
-// isInlined reports whether a tag marks the field as inlined into its parent.
-//
-// mapstructure calls it squash; yaml and json both call it inline. A struct
-// shared with either — which is the whole reason those tags are honoured — is
-// embedded with ",inline".
-func isInlined(field reflect.StructField, tag string) bool {
-	name, opts := splitTag(field.Tag.Get(tag))
-
-	return opts["inline"] && name == ""
 }
 
 // pinned returns the snapshot this view reads, tolerating a nil view.
@@ -532,11 +336,4 @@ func (v *View) pinned() *Snapshot {
 	}
 
 	return v.snap
-}
-
-// matchName is how the decoder pairs a key with a field: by the Store's own rule,
-// because mapstructure's default, strings.EqualFold, equates keys the Store and
-// its filters hold to be different. Spec 0015 D6.
-func matchName(keys keyCase) func(mapKey, fieldName string) bool {
-	return func(mapKey, fieldName string) bool { return keys.key(mapKey) == keys.key(fieldName) }
 }

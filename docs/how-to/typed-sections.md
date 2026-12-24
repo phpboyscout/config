@@ -65,7 +65,7 @@ if !section.Exists {
     Section decoding treats **`mapstructure:`** as canonical, and accepts **`yaml:`**
     and **`json:`** as aliases. A value spelled under any of the three resolves, with
     `yaml` consulted before `json`. An untagged field matches its own name. Embedded
-    structs are flattened, and `,squash` / `,inline` do what they do elsewhere.
+    structs are flattened unless a tag names them, and `,squash` / `,inline` do what they do elsewhere.
 
     The [validation](validate-config.md) path is a *separate*
     mechanism that reads **`config:`** (plus `validate:` / `enum:` / `default:`). A
