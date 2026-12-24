@@ -204,7 +204,7 @@ func validateField(key string, field FieldSchema, value any, present bool, resul
 			fmt.Sprintf("ensure %s has a value of type %s", key, field.Type))
 	}
 
-	// Check enum
+	// The message names only the key, and the hint what is allowed.
 	if len(field.Enum) > 0 {
 		strVal := fmt.Sprintf("%v", value)
 
@@ -214,7 +214,7 @@ func validateField(key string, field FieldSchema, value any, present bool, resul
 		}
 
 		if !slices.Contains(allowed, strVal) {
-			result.addError(key, fmt.Sprintf("value %q is not allowed", strVal),
+			result.addError(key, "this value is not allowed",
 				fmt.Sprintf("allowed values: %s", strings.Join(allowed, ", ")))
 		}
 	}

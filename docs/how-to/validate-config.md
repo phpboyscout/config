@@ -181,7 +181,7 @@ Each `ValidationError` carries `Key`, `Message` and an actionable `Hint`:
 ```
 config validation failed:
   server.host: required field is missing (hint: add server.host to your config file or set the SERVER_HOST environment variable)
-  log.level: value "verbose" is not allowed (hint: allowed values: debug, info, warn, error)
+  log.level: this value is not allowed (hint: allowed values: debug, info, warn, error)
 ```
 
 Key, cause, fix. That is the quality bar for any check you add.
@@ -287,7 +287,7 @@ if errors.Is(err, config.ErrInvalidConfig) {
 
 ```
 config: configuration is not valid: this change would make the configuration invalid:
-  log.level: value "verbose" is not allowed (hint: allowed values: debug, info, warn, error)
+  log.level: this value is not allowed (hint: allowed values: debug, info, warn, error)
 
 the configuration was already invalid before this change, and these are unaffected by it:
   server.port: expected type int but got string (hint: ensure server.port has a value of type int)

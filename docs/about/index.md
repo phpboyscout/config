@@ -306,7 +306,7 @@ one, because the obvious rule is the wrong one:
 
 ```
 config: configuration is not valid: this change would make the configuration invalid:
-  log.level: value "verbose" is not allowed (hint: allowed values: debug, info, warn, error)
+  log.level: this value is not allowed (hint: allowed values: debug, info, warn, error)
 
 the configuration was already invalid before this change, and these are unaffected by it:
   server.port: expected type int but got string (hint: ensure server.port has a value of type int)
