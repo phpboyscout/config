@@ -122,6 +122,36 @@ observers react to values, and none of them moved.
 identically and often need to land together. Replacing a subtree by removing some keys and
 setting others only works if both halves commit as one batch.
 
+## Knowing exactly what was written
+
+If your tool keeps a hash of a file, for example to notice that somebody else has edited
+it, don't read the file again after a write to get the new one. An edit made in that
+instant would be hashed as if it were yours. `ApplyWithReport` writes exactly as `Apply`
+does, and also returns the SHA-256 of each file before and after:
+
+```go
+report, err := store.ApplyWithReport(ctx, config.Set("server.port", 9090))
+if err != nil {
+    return err
+}
+
+for _, f := range report.Files {
+    if trusted[f.Path] == f.Before {
+        trusted[f.Path] = f.After
+    }
+}
+```
+
+Check `Before` as the example does. It is the hash of the content your change was made
+to, so if it isn't the one you recorded, the new file contains an edit you haven't seen.
+
+`report.Snapshot` is what `Apply` would have returned. `Path` is the file as you gave it to
+the store, so a symbolic link keeps its own name. A file that didn't exist has the hash of
+no bytes as its `Before`. Only whole files are reported, so a write to a key-value source
+such as Consul, or to `config-filekv`, has no entry. If the write fails there is no report.
+
+Don't log these hashes. A small file's content can be recovered from its hash by guessing.
+
 ## Where a change lands
 
 Routing walks the layers in **reverse merge order** and takes the **first writable

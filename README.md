@@ -333,7 +333,7 @@ func main() {
 ## What's inside
 
 - **`Store`**: the single owner of config I/O: `NewStore`, `View`, `With`, `Plan`,
-  `Apply`, `Reload`, `Watch`, `AddLayer`, `Snapshot`.
+  `Apply`, `ApplyWithReport`, `Reload`, `Watch`, `AddLayer`, `Snapshot`.
 - **Reading**: `Reader` / `View` typed accessors, `Sub` for a scoped read, `Unmarshal`.
 - **Writing**: `Set` / `Remove`, `Plan` as a dry run, `Operation.Effective()` and
   `ShadowedBy` for writes a higher layer still overrides.

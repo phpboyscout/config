@@ -169,18 +169,44 @@ func (p *filePending) Verify(ctx context.Context) error {
 	return nil
 }
 
-// fileBatch records what one Apply has written so far, by content hash.
+// WriteReport is what [Store.ApplyWithReport] wrote.
+type WriteReport struct {
+	// Snapshot is the configuration published by the write.
+	Snapshot *Snapshot
+	// Files has one entry per file written, in the order they were written.
+	// A backend that holds something other than whole files has none.
+	Files []WrittenFile
+}
+
+// WrittenFile identifies one file's content either side of a write.
+//
+// Each hash is the SHA-256 of the whole file. The hash of a small file can be
+// reversed by guessing its content, so don't log these.
+type WrittenFile struct {
+	// Path is the file as the Store was given it, as in [Source].Name. A
+	// symbolic link keeps its own path.
+	Path string
+	// Before is of the bytes the new content was built from, which is the hash
+	// of no bytes where there was no file.
+	Before [sha256.Size]byte
+	// After is of the bytes written.
+	After [sha256.Size]byte
+}
+
+// fileBatch records what one Apply has written so far.
 type fileBatch struct {
-	written map[[32]byte]string
+	written []WrittenFile
 }
 
 // shareBatch gives every file staged in pending, however nested, one batch.
-func shareBatch(pending map[string]Pending) {
-	batch := &fileBatch{written: map[[32]byte]string{}}
+func shareBatch(pending map[string]Pending) *fileBatch {
+	batch := &fileBatch{}
 
 	for _, p := range pending {
 		joinBatch(p, batch)
 	}
+
+	return batch
 }
 
 func joinBatch(p Pending, batch *fileBatch) {
@@ -212,9 +238,11 @@ func (p *filePending) refuseSecondName() error {
 		return nil
 	}
 
-	if other, ok := p.batch.written[sum]; ok {
-		return fmt.Errorf("%w: %s and %s are the same file, so one Apply cannot write through both",
-			ErrInvalidTarget, other, p.backend.path)
+	for _, other := range p.batch.written {
+		if other.After == sum {
+			return fmt.Errorf("%w: %s and %s are the same file, so one Apply cannot write through both",
+				ErrInvalidTarget, other.Path, p.backend.path)
+		}
 	}
 
 	return fmt.Errorf("%w: %s", ErrConflict, p.backend.path)
@@ -254,7 +282,11 @@ func (p *filePending) Commit(ctx context.Context) error {
 	p.backend.loadedExist = true
 
 	if p.batch != nil {
-		p.batch.written[p.backend.loaded] = p.backend.path
+		p.batch.written = append(p.batch.written, WrittenFile{
+			Path:   p.backend.path,
+			Before: sha256.Sum256(p.original),
+			After:  p.backend.loaded,
+		})
 	}
 
 	return nil

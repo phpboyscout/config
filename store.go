@@ -788,7 +788,23 @@ func (s *Store) Plan(changes ...Change) (*Plan, error) {
 //
 // Execution is prepare → verify → commit. Everything expensive or likely to
 // fail happens while nothing is visible; commit is a sequence of renames.
+//
+// Use [Store.ApplyWithReport] to learn exactly what was written to each file.
 func (s *Store) Apply(ctx context.Context, changes ...Change) (*Snapshot, error) {
+	report, err := s.ApplyWithReport(ctx, changes...)
+	if err != nil {
+		return nil, err
+	}
+
+	return report.Snapshot, nil
+}
+
+// ApplyWithReport is [Store.Apply], and also reports the hashes of each file it
+// wrote.
+//
+// The hashes come from memory, so an edit someone else makes straight after the
+// write never appears in them. The report is nil on any error.
+func (s *Store) ApplyWithReport(ctx context.Context, changes ...Change) (*WriteReport, error) {
 	if s.notifier.insideObserver() {
 		return nil, ErrWriteFromObserver
 	}
@@ -797,7 +813,7 @@ func (s *Store) Apply(ctx context.Context, changes ...Change) (*Snapshot, error)
 		return nil, ErrStoreClosed
 	}
 
-	next, changed, err := s.apply(ctx, changes)
+	report, changed, err := s.apply(ctx, changes)
 	if err != nil {
 		return nil, err
 	}
@@ -813,18 +829,18 @@ func (s *Store) Apply(ctx context.Context, changes ...Change) (*Snapshot, error)
 	// into the layer that should own it — and that write is real. It just did
 	// not alter the resolved configuration, which is what observers react to.
 	if !changed {
-		return next, nil
+		return report, nil
 	}
 
 	// Exactly one notification per logical change, however many sources it
 	// touched — and delivered outside the lock, because an observer reacting
 	// by writing configuration back is the ordinary case, not an exotic one.
-	s.notifier.notify(next)
+	s.notifier.notify(report.Snapshot)
 
-	return next, nil
+	return report, nil
 }
 
-func (s *Store) apply(ctx context.Context, changes []Change) (*Snapshot, bool, error) {
+func (s *Store) apply(ctx context.Context, changes []Change) (*WriteReport, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -869,7 +885,7 @@ func (s *Store) apply(ctx context.Context, changes []Change) (*Snapshot, bool, e
 		return nil, false, err
 	}
 
-	shareBatch(pending)
+	batch := shareBatch(pending)
 
 	if err := commitAll(ctx, pending, order); err != nil {
 		return nil, false, err
@@ -880,7 +896,7 @@ func (s *Store) apply(ctx context.Context, changes []Change) (*Snapshot, bool, e
 	// Whether the resolved configuration actually moved is decided here, on the
 	// same comparison a reload uses, so the two cannot disagree about what
 	// counts as a change.
-	return next, !sameConfiguration(current, next), nil
+	return &WriteReport{Snapshot: next, Files: batch.written}, !sameConfiguration(current, next), nil
 }
 
 // prepare groups a plan by backend and stages the edits for each.
