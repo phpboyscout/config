@@ -74,7 +74,7 @@ files, by writing them atomically or by keeping settings that change together in
 | Mode of a config file this module **creates** | `0600` | Owner-only. Configuration routinely holds credentials, so a permissive default would leak them. |
 | Mode of a config file that **already exists** | Unchanged | Whatever mode its owner chose is their decision. Staging through a temporary file must not quietly tighten it. |
 | Mode of a directory this module creates | `0750` | Created only when writing into a directory that does not exist yet. |
-| Staging file name | `<target>.<pid>-<counter>.yamldoc-tmp` | Written beside the target and renamed over it. Unique per write, so two writers in one process cannot stage over each other. |
+| Staging file name | `<target>.<random>.yamldoc-tmp` | Written beside the target and renamed over it. Unique per write, so no two writers stage over each other, in one process or in several. |
 | Symbolic-link hops followed before writing | `16`, with cycle detection | A configuration file managed by a dotfile tool is routinely a symlink into a tracked repository, and a rename would replace the link rather than write through it. |
 
 Conflict detection compares a **SHA-256 hash of the content**, not the modification time.

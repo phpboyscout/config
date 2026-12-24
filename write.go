@@ -2,12 +2,11 @@ package config
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"fmt"
 	"io/fs"
-	"os"
 	"path/filepath"
-	"sync/atomic"
 
 	"gitlab.com/phpboyscout/go/errors"
 )
@@ -375,17 +374,15 @@ func (p *filePending) Discard(_ context.Context) error {
 	return nil
 }
 
-// stagingCounter distinguishes concurrent staging files within one process.
-var stagingCounter atomic.Uint64
-
 // stagingPath returns a staging path unique to this write.
 //
 // A fixed name derived from the target let two writers stage over each other:
 // the second's content lands in the first's temporary file, and the first
 // renames it into place believing it wrote its own. The conflict check cannot
-// see that, because it inspects the target rather than the staging file.
+// see that, because it inspects the target rather than the staging file. Random
+// rather than counted, because writers in separate containers share a process ID.
 func stagingPath(target string) string {
-	return fmt.Sprintf("%s.%d-%d.yamldoc-tmp", target, os.Getpid(), stagingCounter.Add(1))
+	return target + "." + rand.Text() + ".yamldoc-tmp"
 }
 
 // resolveTarget follows a symlink to the file it points at.
