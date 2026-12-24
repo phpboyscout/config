@@ -354,6 +354,43 @@ func ensureDistinctLayers(loaded []backendLayers) error {
 // write that names them, and never one that merely routes.
 type nestedWritable struct{ *nested }
 
+// claim finds the inner backend behind each edit and respells its path, refusing
+// what the inner store would refuse to write itself.
+func (n *nestedWritable) claim(edits []Edit) (map[Source]Backend, []Edit, error) {
+	n.inner.mu.Lock()
+	defer n.inner.mu.Unlock()
+
+	inner := routes{owners: n.inner.backendBySource()}
+	respelt := make([]Edit, len(edits))
+
+	for i, edit := range edits {
+		// The layer as the inner store knows it. The aggregate hands its own
+		// copy upward unchanged when promotable, so the two agree.
+		owner, ok := inner.owners[edit.Target]
+		if !ok {
+			return nil, nil, fmt.Errorf("%w: %s → %q is not a layer of the nested store",
+				ErrInvalidTarget, n.id, edit.Target)
+		}
+
+		if err := n.inner.refuseUnadopted(owner.ID()); err != nil {
+			return nil, nil, fmt.Errorf("%s → %w", n.id, err)
+		}
+
+		if inner.refuses(n.inner.current.Load(), edit.Target,
+			Change{Path: edit.Path, Value: edit.Value, Remove: edit.Remove}) {
+			return nil, nil, fmt.Errorf("%w: %q is denied by the filter on source %q",
+				ErrInvalidTarget, edit.Path, edit.Target)
+		}
+
+		// The outer Store saw only the inner's folded keys, so only the inner
+		// can say how its sources spell them.
+		edit.Path = n.inner.respell(edit.Target, edit.Path)
+		respelt[i] = edit
+	}
+
+	return inner.owners, respelt, nil
+}
+
 // Prepare routes each edit to the inner backend that owns the layer it names,
 // and composes their staged writes into one.
 //
@@ -366,38 +403,17 @@ func (n *nestedWritable) Prepare(ctx context.Context, edits []Edit) (Pending, er
 		return nil, fmt.Errorf("%w: nested store %q", ErrStoreClosed, n.id)
 	}
 
-	n.inner.mu.Lock()
-	owners := n.inner.backendBySource()
-
-	// The outer Store saw only the inner's folded keys, so only the inner can
-	// say how its sources spell them.
-	respelt := make([]Edit, len(edits))
-	for i, edit := range edits {
-		edit.Path = n.inner.respell(edit.Target, edit.Path)
-		respelt[i] = edit
+	owners, respelt, err := n.claim(edits)
+	if err != nil {
+		return nil, err
 	}
 
-	snap := n.inner.current.Load()
-	n.inner.mu.Unlock()
-
-	inner := routes{owners: owners}
 	grouped := map[string][]Edit{}
 	backends := map[string]WritableBackend{}
 	order := []string{}
 
 	for _, edit := range respelt {
-		// The layer as the inner store knows it. The aggregate hands its own
-		// copy upward unchanged when promotable, so the two agree.
-		owner, ok := owners[edit.Target]
-		if !ok {
-			return nil, fmt.Errorf("%w: %s → %q is not a layer of the nested store",
-				ErrInvalidTarget, n.id, edit.Target)
-		}
-
-		if inner.refuses(snap, edit.Target, Change{Path: edit.Path, Value: edit.Value, Remove: edit.Remove}) {
-			return nil, fmt.Errorf("%w: %q is denied by the filter on source %q",
-				ErrInvalidTarget, edit.Path, edit.Target)
-		}
+		owner := owners[edit.Target]
 
 		writable, ok := owner.(WritableBackend)
 		if !ok {

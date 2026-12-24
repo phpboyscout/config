@@ -193,6 +193,11 @@ time, because timestamp granularity varies and is coarse on some filesystems.
 This is detection, not prevention, which is the most that is portably achievable without lock files.
 Reload, re-plan against the new state, and retry.
 
+You also get it after a rejected reload, for each source whose new content the store read
+but did not publish. If that content is what makes the configuration invalid, reloading
+fails again until it is fixed. Correct the file directly, or build a new store over it:
+`NewStore` returns a usable store alongside `ErrInvalidConfig`.
+
 ### `ErrPartialCommit`
 
 `config: commit partially applied`

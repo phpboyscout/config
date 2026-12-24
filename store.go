@@ -6,6 +6,7 @@ import (
 	"io"
 	"io/fs"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -52,6 +53,10 @@ type Store struct {
 	// for rebuilding after a write, the second for routing a new key at a file
 	// that does not exist yet.
 	loaded []backendLayers
+
+	// unadopted names the backends whose last read differed from what is
+	// published and was then rejected. See noteReread.
+	unadopted map[string]bool
 
 	// current is read without the lock. Readers load the pointer and work
 	// against an immutable snapshot, so a reload swapping it cannot disturb a
@@ -195,7 +200,7 @@ func RequireFirstSource() StoreOption {
 // cannot be parsed — still returns nil, because there is no configuration to
 // hand back.
 func NewStore(ctx context.Context, opts ...StoreOption) (*Store, error) {
-	s := &Store{}
+	s := &Store{unadopted: map[string]bool{}}
 
 	for _, opt := range opts {
 		opt(s)
@@ -587,7 +592,7 @@ func (s *Store) loadAll(ctx context.Context) ([]backendLayers, error) {
 	for i, backend := range s.backends {
 		got, err := backend.Load(ctx, flatten(loaded))
 		if err == nil {
-			bl, err := s.newBackendLayers(backend, got)
+			bl, err := s.reread(backend, got)
 			if err != nil {
 				return nil, err
 			}
@@ -603,6 +608,8 @@ func (s *Store) loadAll(ctx context.Context) ([]backendLayers, error) {
 		// happens, because silently dropping a layer changes the effective
 		// configuration without telling anyone.
 		if errors.Is(err, fs.ErrNotExist) {
+			s.noteReread(backend, nil)
+
 			if i == 0 && s.requireFirst {
 				return nil, fmt.Errorf("config: required source %s: %w", backend.ID(), err)
 			}
@@ -619,6 +626,53 @@ func (s *Store) loadAll(ctx context.Context) ([]backendLayers, error) {
 	}
 
 	return loaded, nil
+}
+
+// reread builds the layers a backend has just loaded, noting whether they differ
+// from the published ones.
+func (s *Store) reread(backend Backend, layers []Layer) (backendLayers, error) {
+	bl, err := s.newBackendLayers(backend, layers)
+	if err != nil {
+		s.unadopted[backend.ID()] = true
+
+		return backendLayers{}, err
+	}
+
+	s.noteReread(backend, bl.layers)
+
+	return bl, nil
+}
+
+// noteReread records a backend whose content has moved on from what the Store
+// published.
+//
+// Loading advances a backend's own fingerprint, so if this read is then rejected
+// the backend can no longer tell that the Store is behind it. [Store.publish]
+// clears the record, because publishing adopts every read.
+func (s *Store) noteReread(backend Backend, layers []Layer) {
+	for _, bl := range s.loaded {
+		if bl.backend.ID() == backend.ID() {
+			s.unadopted[backend.ID()] = !sameLayers(bl.layers, layers)
+
+			return
+		}
+	}
+}
+
+// refuseUnadopted reports a conflict where a backend holds content the Store has
+// read but never published. The caller must hold the lock.
+func (s *Store) refuseUnadopted(id string) error {
+	if s.unadopted[id] {
+		return fmt.Errorf("%w: %s", ErrConflict, id)
+	}
+
+	return nil
+}
+
+func sameLayers(a, b []Layer) bool {
+	return slices.EqualFunc(a, b, func(x, y Layer) bool {
+		return x.Source == y.Source && reflect.DeepEqual(x.Values, y.Values)
+	})
 }
 
 // AddObserver registers a component to be told when configuration changes.
@@ -654,6 +708,7 @@ func (s *Store) OnReloadError(f func(error)) { s.notifier.addErrorFunc(f) }
 // publish installs a new snapshot. The caller must hold the lock.
 func (s *Store) publish(loaded []backendLayers) *Snapshot {
 	s.loaded = loaded
+	clear(s.unadopted)
 
 	flat := flatten(loaded)
 
@@ -791,7 +846,6 @@ func (s *Store) routes() routes {
 		targets:  writableOnly(order),
 		routable: routableOnly(order, s.pinOnlySources()),
 		order:    order,
-		guard:    s.leakGuard(),
 		owners:   s.backendBySource(),
 	}
 }
@@ -971,6 +1025,12 @@ func (s *Store) prepare(ctx context.Context, plan *Plan) (map[string]Pending, []
 			return nil, nil, fmt.Errorf("%w: %s", ErrNotWritable, id)
 		}
 
+		if err := s.refuseUnadopted(id); err != nil {
+			discardAll(ctx, pending)
+
+			return nil, nil, err
+		}
+
 		staged, err := writable.Prepare(ctx, grouped[id])
 		if err != nil {
 			discardAll(ctx, pending)
@@ -1053,12 +1113,7 @@ func discardAll(ctx context.Context, pending map[string]Pending) {
 }
 
 // rebuild assembles the next layer set: written sources contribute what was
-// just staged, and everything else is carried over untouched.
-//
-// Carrying layers over rather than re-reading them is deliberate. Re-reading
-// would be slower, and it would open the possibility of picking up a foreign
-// change halfway through an apply — turning one caller's write into a snapshot
-// containing someone else's edits too.
+// just staged, and everything else is read again.
 //
 // The pairing recorded at load is what makes this correct. Matching layers to
 // backends by name would work for files and silently drop any backend whose
@@ -1102,6 +1157,8 @@ func (s *Store) rebuild(ctx context.Context, pending map[string]Pending) ([]back
 			// running Store refusing every write over a missing file would
 			// leave the one surface able to recreate it unable to.
 			if errors.Is(err, fs.ErrNotExist) {
+				s.noteReread(bl.backend, nil)
+
 				next = append(next, backendLayers{backend: bl.backend})
 
 				continue
@@ -1110,7 +1167,7 @@ func (s *Store) rebuild(ctx context.Context, pending map[string]Pending) ([]back
 			return nil, err
 		}
 
-		reread, err := s.newBackendLayers(bl.backend, layers)
+		reread, err := s.reread(bl.backend, layers)
 		if err != nil {
 			return nil, err
 		}

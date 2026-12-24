@@ -220,8 +220,6 @@ type routes struct {
 	// targets may be written when pinned; routable is the subset routing picks from.
 	targets, routable, order []Source
 
-	guard leakGuard
-
 	// owners finds the backend behind a source, to ask whether it takes a key.
 	owners map[Source]Backend
 }
@@ -310,8 +308,8 @@ func routeOne(snap *Snapshot, r routes, values map[Source]map[string]any, change
 	// secret-category material where it does not belong. A removal writes no
 	// value, so it cannot leak one. Pinning the target does not opt out — this is
 	// a safety invariant, not a routing preference.
-	if !change.Remove && !r.guard.sensitive[target] {
-		if leaker, ok := sensitiveDefiner(values, r.order, r.guard.sensitive, segs); ok {
+	if !change.Remove && !snap.guard.sensitive[target] {
+		if leaker, ok := sensitiveDefiner(values, r.order, snap.guard.sensitive, segs); ok {
 			return Operation{}, fmt.Errorf("%w: %q is defined by the sensitive source %q, so it "+
 				"cannot be written to %q", ErrSensitiveLeak, change.Path, leaker, target)
 		}
@@ -320,7 +318,7 @@ func routeOne(snap *Snapshot, r routes, values map[Source]map[string]any, change
 		// nothing in the snapshot, so the check above cannot see it. Refusing
 		// here is what stops a deny list quietly turning a secret into a
 		// plaintext write.
-		if path, owner, hidden := r.guard.withholds(snap.keys, change); hidden {
+		if path, owner, hidden := snap.guard.withholds(snap.keys, change); hidden {
 			return Operation{}, fmt.Errorf("%w: %q is held by the sensitive source %q and hidden "+
 				"by a filter, so it cannot be written to %q", ErrSensitiveLeak, path, owner, target)
 		}
