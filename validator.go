@@ -99,12 +99,13 @@ type MountOption func(*mounted)
 // why this is the contribution's choice and not the composer's.
 func Required(m *mounted) { m.required = true }
 
-// Validate reports what the registered validators object to in the current
-// configuration.
+// Validate reports what is wrong with the current configuration: everything a load
+// checks, which is the [WithSchema] schema, the ones mounted with [WithSchemaAt],
+// and what each [Constrained] source may supply.
 //
-// With no arguments it checks everything registered. With one or more paths it
-// checks only the contributions mounted at or beneath them, so a component can
-// ask about its own branch without hearing about anybody else's.
+// With one or more paths it reports only what is at or beneath them, so a component
+// can ask about its own branch without hearing about anybody else's. A schema
+// mounted above every path isn't asked.
 //
 // The result aggregates every contributor, and each failure names the one that
 // raised it — a report that cannot say whose expectation was violated is not
@@ -123,37 +124,8 @@ func (s *store) Validate(paths ...string) *ValidationResult {
 	}
 
 	snap := s.View().Snapshot()
-	result := validateAgainst(snap, s.validators, paths)
 
-	// Source constraints judge what one backend supplied, so they need that
-	// backend's layers rather than the merged result. The snapshot keeps its
-	// layers and each carries the source that produced it, which is how they
-	// are found again after the merge.
-	for _, b := range s.backends {
-		c, ok := b.(sourceConstraint)
-		if !ok {
-			continue
-		}
-
-		if own := layersOf(snap, b.ID()); len(own) > 0 {
-			c.constrain(own, result)
-		}
-	}
-
-	return result
-}
-
-// layersOf returns the layers a named source contributed.
-func layersOf(snap *Snapshot, id string) []Layer {
-	var out []Layer
-
-	for _, l := range snap.Layers() {
-		if l.Source.Name == id {
-			out = append(out, l)
-		}
-	}
-
-	return out
+	return s.judge(snap, snap.state().loaded, paths)
 }
 
 // validateAgainst runs the mounts that fall within paths against snap.

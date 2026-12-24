@@ -527,7 +527,12 @@ func (s *store) violations(loaded []backendLayers) []ValidationError {
 		return nil
 	}
 
-	snap := newSnapshot(0, flatten(loaded), s.keys)
+	return s.judge(newSnapshot(0, flatten(loaded), s.keys), loaded, nil).Errors
+}
+
+// judge asks everything the Store checks about a configuration, keeping what falls
+// within paths. No paths means everything.
+func (s *store) judge(snap *Snapshot, loaded []backendLayers, paths []string) *ValidationResult {
 	result := &ValidationResult{}
 
 	// Per-source constraints first: they judge what a single backend supplied,
@@ -543,13 +548,25 @@ func (s *store) violations(loaded []backendLayers) []ValidationError {
 		s.schema.Validate(snap, "", result)
 	}
 
+	// Neither of those was asked about a path, so what they found is narrowed here.
+	result.Errors = withinPaths(result.Errors, paths, s.keys)
+	result.Warnings = withinPaths(result.Warnings, paths, s.keys)
+
 	// Registered contributions gate the load exactly as the whole-config schema
 	// does. A component that declared configuration it needs and did not get it
 	// would otherwise run against a snapshot already known to be wrong, with the
 	// failure discoverable only if somebody thought to ask. See D15.
-	result.Errors = append(result.Errors, validateAgainst(snap, s.validators, nil).Errors...)
+	mounts := validateAgainst(snap, s.validators, paths)
+	result.Errors = append(result.Errors, mounts.Errors...)
+	result.Warnings = append(result.Warnings, mounts.Warnings...)
 
-	return result.Errors
+	return result
+}
+
+func withinPaths(found []ValidationError, paths []string, keys keyCase) []ValidationError {
+	return slices.DeleteFunc(found, func(e ValidationError) bool {
+		return !withinAny(keys.path(e.Key), paths, keys)
+	})
 }
 
 // validateChange refuses a write that introduces a schema violation, while
@@ -773,6 +790,7 @@ func (s *store) publish(loaded []backendLayers) *Snapshot {
 
 	next := newSnapshot(s.version.Add(1), flat, s.keys)
 	next.state().guard = s.leakGuard()
+	next.state().loaded = loaded
 	s.current.Store(next)
 
 	return next

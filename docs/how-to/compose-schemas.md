@@ -93,6 +93,9 @@ anybody else's:
 res := store.Validate("plugins.cache")
 ```
 
+That gives the failures of schemas mounted at or beneath the path, and those the store's own
+`WithSchema` schema or a `Constrained` source found there. A schema mounted higher up isn't asked.
+
 ### Every failure names who raised it
 
 `Contributor` is what makes an aggregate report actionable. Three components objecting at

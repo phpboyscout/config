@@ -38,6 +38,10 @@ type snapshotState struct {
 	// guard is what the leak guard knew when this snapshot was published, so a
 	// store composed over this one can ask without taking its lock.
 	guard leakGuard
+
+	// loaded is what each backend contributed, for judging one source by its own
+	// rules. Only a published snapshot has it.
+	loaded []backendLayers
 }
 
 // newSnapshot folds layers into an immutable snapshot.
