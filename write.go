@@ -146,6 +146,8 @@ type filePendingState struct {
 	// points at when it is a symlink.
 	target   string
 	tempPath string
+	// staged on disk already, so Commit has only the rename left.
+	onDisk bool
 	// batch is shared by every file one Apply writes.
 	batch *fileBatch
 }
@@ -215,6 +217,35 @@ func shareBatch(pending map[string]Pending) *fileBatch {
 	return batch
 }
 
+// stageFiles writes every staged file beside its target, so that a full disk or
+// an unwritable directory is found while nothing has been replaced.
+func stageFiles(pending map[string]Pending, order []string) error {
+	for _, id := range order {
+		if err := stageFile(pending[id]); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func stageFile(p Pending) error {
+	switch staged := p.(type) {
+	case *filePending:
+		return staged.stage()
+	case *filteredPending:
+		return stageFile(staged.Pending)
+	case *nestedPending:
+		for i, inner := range staged.staged {
+			if err := stageFile(inner); err != nil {
+				return staged.wrap(i, err)
+			}
+		}
+	}
+
+	return nil
+}
+
 func joinBatch(p Pending, batch *fileBatch) {
 	switch staged := p.(type) {
 	case *filePending:
@@ -270,7 +301,7 @@ func (p *filePending) Commit(ctx context.Context) error {
 		return err
 	}
 
-	if err := p.writeTemp(); err != nil {
+	if err := p.stage(); err != nil {
 		return err
 	}
 
@@ -300,7 +331,13 @@ func (p *filePending) Commit(ctx context.Context) error {
 	return nil
 }
 
-func (p *filePending) writeTemp() error {
+// stage is called by the Store for every file before it commits the first, and by
+// Commit for a caller that drives a Pending itself.
+func (p *filePending) stage() error {
+	if p.onDisk {
+		return nil
+	}
+
 	// Not filepath.Dir, which would take a ".." after a linked directory from
 	// the text and create a directory nobody named.
 	if dir, _ := filepath.Split(p.target); dir != "" {
@@ -312,6 +349,8 @@ func (p *filePending) writeTemp() error {
 	if err := p.backend.fs.WriteFile(p.tempPath, p.staged, p.mode()); err != nil {
 		return fmt.Errorf("config: staging %s: %w", p.backend.path, err)
 	}
+
+	p.onDisk = true
 
 	return nil
 }
@@ -355,7 +394,18 @@ func (p *filePending) Rollback(_ context.Context) error {
 		return nil
 	}
 
-	if err := p.backend.fs.WriteFile(p.target, p.original, p.mode()); err != nil {
+	// Replaced rather than written in place, which a read-only file refuses and
+	// a crash can leave half done.
+	temp := stagingPath(p.target)
+
+	err := p.backend.fs.WriteFile(temp, p.original, p.mode())
+	if err == nil {
+		err = p.backend.fs.Rename(temp, p.target)
+	}
+
+	if err != nil {
+		_ = p.backend.fs.Remove(temp)
+
 		return fmt.Errorf("config: rolling back %s: %w", p.backend.path, err)
 	}
 

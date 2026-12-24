@@ -1146,6 +1146,12 @@ func (s *store) apply(ctx context.Context, changes []Change) (*WriteReport, bool
 		return nil, false, err
 	}
 
+	if err := stageFiles(pending, order); err != nil {
+		discardAll(ctx, pending)
+
+		return nil, false, err
+	}
+
 	if err := verifyAll(ctx, pending, order); err != nil {
 		discardAll(ctx, pending)
 
@@ -1267,7 +1273,7 @@ func verifyAll(ctx context.Context, pending map[string]Pending, order []string) 
 // This is not cross-source transactionality — that needs a journal — but it
 // narrows the window in which a partially applied set can be observed to the
 // duration of the renames, and it fails in the safe direction: everything
-// likely to go wrong has already happened during prepare.
+// likely to go wrong has already happened, the staged files included.
 func (s *store) commitAll(ctx context.Context, pending map[string]Pending, order []string, plan *Plan) error {
 	// Ordered, not by map iteration. D14 commits sequentially so that a failure
 	// leaves an "everything up to N succeeded" prefix; a random order forfeits
