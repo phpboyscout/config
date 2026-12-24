@@ -147,6 +147,9 @@ of `Filtered`, where a write to a denied key routes *past* the backend and lands
 somewhere else. A forbidden credential that quietly rerouted would be the same leak in a
 different file, with nothing said about it.
 
+Setting a whole section is refused when any key inside it is forbidden. `Remove` is
+allowed, so a forbidden value already in the source can be taken out through the `Store`.
+
 ### Check the shape of what a source hands back
 
 `MustMatch` validates only the keys the source actually carries:

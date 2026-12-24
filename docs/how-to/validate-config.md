@@ -268,7 +268,7 @@ still returns a nil store, because there is no configuration to hand back.
 
 ## Writes are validated too, but only for what they break
 
-A write against a schema-carrying store is validated by building the candidate snapshot it
+A write against a store with a schema or a `Constrained` source is validated by building the candidate snapshot it
 would produce, including the environment and flag layers, and validating that. It is the
 same construction path a reload uses, so pre-write validation and the reload it causes
 cannot disagree.
@@ -300,7 +300,7 @@ hide from the user that their configuration is broken in ways their edit did not
 Reporting them without the disclaimer would send someone off debugging a change that was
 perfectly fine.
 
-A rejected write modifies nothing. Violations are matched on key plus message, so a change
+A rejected write modifies nothing. Violations are matched on key, message and source, so a change
 that swaps one failure for a different one on the same key counts as introducing something
 new, which it has.
 

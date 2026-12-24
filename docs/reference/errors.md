@@ -171,7 +171,7 @@ preference. A removal is exempt, because a removal writes no value and so cannot
 
 Returned when a write targets a key the source's [`Constrained`](../how-to/compose-schemas.md#writes-to-a-forbidden-key-are-refused)
 policy forbids, such as a credential aimed at a project config file. The full message names
-both the key and the source that refused it.
+both the key and the source that refused it. A removal is never refused this way.
 
 It is its own sentinel rather than an `ErrInvalidConfig`, because the configuration is not
 invalid: the write was refused. A caller acts on the two differently: one is repaired by

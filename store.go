@@ -516,7 +516,7 @@ func (s *Store) violations(loaded []backendLayers) []ValidationError {
 // lands, and is then rejected by the reload it triggers, leaving the file
 // changed and the process on last-known-good.
 func (s *Store) validateChange(before, after []backendLayers) error {
-	if isNil(s.schema) && len(s.validators) == 0 {
+	if isNil(s.schema) && len(s.validators) == 0 && !anyConstrained(after) {
 		return nil
 	}
 
@@ -551,17 +551,22 @@ func (s *Store) validateChange(before, after []backendLayers) error {
 // diffViolations splits the violations of a candidate into those the change
 // introduced and those that were already there.
 //
-// Identity is key plus message: the same key can fail for different reasons,
-// and a change that swaps one failure for another on the same key has
-// introduced something the caller needs to hear about.
+// Identity is key, message and contributor: the same key can fail for different
+// reasons, or in a second source, and a change that swaps one failure for
+// another on the same key has introduced something the caller needs to hear
+// about.
 func diffViolations(before, after []ValidationError) (introduced, existing []ValidationError) {
+	identity := func(e ValidationError) string {
+		return e.Key + "\x00" + e.Message + "\x00" + e.Contributor
+	}
+
 	was := make(map[string]bool, len(before))
 	for _, e := range before {
-		was[e.Key+"\x00"+e.Message] = true
+		was[identity(e)] = true
 	}
 
 	for _, e := range after {
-		if was[e.Key+"\x00"+e.Message] {
+		if was[identity(e)] {
 			existing = append(existing, e)
 
 			continue

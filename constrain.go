@@ -234,11 +234,20 @@ type constrainedWritable struct {
 // filtering spec, D7). That is right for a visibility bound and wrong for a
 // policy one: a forbidden credential that quietly rerouted would be the same
 // leak in a different file, with nothing said about it.
+//
+// A removal is let through: it supplies nothing, and it is how a forbidden value
+// already in the source is repaired.
 func (c *constrainedWritable) Prepare(ctx context.Context, edits []Edit) (Pending, error) {
 	for _, e := range edits {
-		if c.forbids(e.Path) {
-			return nil, fmt.Errorf("%w: %q may not be written to source %q",
-				ErrForbiddenKey, e.Path, c.ID())
+		if e.Remove {
+			continue
+		}
+
+		for _, leaf := range writtenLeaves(c.binding.keys(), e.Path, e.Value) {
+			if c.forbids(leaf) {
+				return nil, fmt.Errorf("%w: %q may not be written to source %q",
+					ErrForbiddenKey, leaf, c.ID())
+			}
 		}
 	}
 

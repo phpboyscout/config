@@ -313,7 +313,7 @@ func (g leakGuard) withholds(keys keyCase, change Change) (string, Source, bool)
 		return "", Source{}, false
 	}
 
-	for _, leaf := range writtenLeaves(keys, change) {
+	for _, leaf := range writtenLeaves(keys, change.Path, change.Value) {
 		for _, path := range slices.Sorted(maps.Keys(g.withheld)) {
 			if path == leaf || strings.HasPrefix(path, leaf+".") || strings.HasPrefix(leaf, path+".") {
 				return path, g.withheld[path], true
@@ -326,12 +326,10 @@ func (g leakGuard) withholds(keys keyCase, change Change) (string, Source, bool)
 
 // writtenLeaves lists the paths a Set gives a value to: its own path, or for a
 // map every leaf the map carries.
-func writtenLeaves(keys keyCase, change Change) []string {
-	path := keys.path(change.Path)
-
-	values, ok := asStringMap(change.Value)
+func writtenLeaves(keys keyCase, path string, value any) []string {
+	values, ok := asStringMap(value)
 	if !ok {
-		return []string{path}
+		return []string{keys.path(path)}
 	}
 
 	leaves := leafPaths(values, []string{path})
