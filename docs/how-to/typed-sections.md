@@ -138,7 +138,8 @@ never on the first one.
 
 That is deliberate: `ObserveSection` usually runs while the thing being configured is
 still being built, and firing then would run your callback against a half-constructed
-world. You say when your dependencies exist:
+world. A change that lands while `ObserveSection` is running doesn't fire it either: it
+becomes part of the section you start with. You say when your dependencies exist:
 
 ```go
 // Declared before the binding, assigned after it. The callback closes over the

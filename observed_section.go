@@ -45,6 +45,11 @@ type observedSection[T any] struct {
 	// primed records that the initial delivery has happened, so asking twice
 	// does not run a caller's setup twice.
 	primed bool
+	// bound records that ObserveSection succeeded. A change before then is part
+	// of the section the binding starts with, not something to apply.
+	bound bool
+	// abandoned records that binding failed after the observer was registered.
+	abandoned bool
 }
 
 // markPrimed records that an initial delivery is no longer appropriate.
@@ -163,7 +168,7 @@ func (s *observedSection[T]) Version() uint64 {
 }
 
 // storeIfNewer adopts a section only if it is a genuine change derived from a
-// snapshot at least as new as the one already held.
+// snapshot at least as new as the one already held, and reports whether to apply it.
 //
 // The comparison and the store happen under one lock. Reading the previous
 // section, deciding, and then storing was a read-modify-write that two
@@ -179,7 +184,7 @@ func (s *observedSection[T]) storeIfNewer(
 	section Section[T],
 	source uint64,
 	equal func(a, b Section[T]) bool,
-) (previous Section[T], version uint64, changed bool) {
+) (previous Section[T], version uint64, apply bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -202,7 +207,7 @@ func (s *observedSection[T]) storeIfNewer(
 	s.source = source
 	s.version++
 
-	return previous, s.version, true
+	return previous, s.version, s.bound
 }
 
 // SectionChange describes an observed typed section change.
@@ -329,14 +334,18 @@ func ObserveSection[T any](
 
 	if binder != nil {
 		binder.AddObserverFunc(func(next Observed) error {
+			if observed.isAbandoned() {
+				return nil
+			}
+
 			section, err := loadObservedSection(next, key, settings)
 			if err != nil {
 				return err
 			}
 
-			previous, version, changed := observed.storeIfNewer(
+			previous, version, apply := observed.storeIfNewer(
 				section, next.Snapshot().Version(), settings.sectionsEqual)
-			if !changed {
+			if !apply {
 				return nil
 			}
 
@@ -359,7 +368,57 @@ func ObserveSection[T any](
 		})
 	}
 
+	if err := observed.catchUp(binder, reader, key, settings); err != nil {
+		return nil, err
+	}
+
+	observed.markBound()
+
 	return &ObservedSection[T]{ref: &observedRef[T]{observed}}, nil
+}
+
+// catchUp reads the section again if the configuration has moved since seen,
+// because nothing told the observer of a change made before it was registered.
+func (s *observedSection[T]) catchUp(
+	binder Binder, seen Observed, key string, settings SectionBindingConfig[T],
+) error {
+	now := readerFor(binder)
+	if now == nil || (seen != nil && now.Snapshot().Version() == seen.Snapshot().Version()) {
+		return nil
+	}
+
+	section, err := loadObservedSection(now, key, settings)
+	if err != nil {
+		s.abandon()
+
+		return err
+	}
+
+	s.storeIfNewer(section, now.Snapshot().Version(), settings.sectionsEqual)
+
+	return nil
+}
+
+func (s *observedSection[T]) markBound() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.bound = true
+}
+
+// abandon silences the registered observer, which a Binder cannot remove.
+func (s *observedSection[T]) abandon() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.abandoned = true
+}
+
+func (s *observedSection[T]) isAbandoned() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	return s.abandoned
 }
 
 func loadObservedSection[T any](
