@@ -125,12 +125,10 @@ None of these is a bug, and each is cheaper to know now than to discover.
   file indivisible.
 - **The outer store does not see writes made directly to the inner store** until it next
   reloads. When it is watching, that happens on the next poll tick; when it is not, call
-  `Reload`. This is the mirror of the point below, and both come from the two stores having
-  separate snapshots.
-- **The inner store does not see a promotion** until *it* reloads. A promotion writes
-  through to the inner store's backend, which is what makes it durable, but the inner
-  `Store` object still holds its previous snapshot. If you kept a reference to it, call
-  `inner.Reload(ctx)`.
+  `Reload`. The two stores have separate snapshots.
+- **The inner store's observers do not hear of a promotion as it happens.** If you kept a
+  reference to the inner store, its values are up to date as soon as `Apply` returns. Its
+  observers run at its next reload, which a watched inner store does by itself.
 - **The leak guard works per layer.** An aggregate reports itself `Sensitive` if *any* inner
   backend is, but a write through it is judged as the inner store would judge it: a key a
   secrets backend holds is refused by the plain layer beside it, and one a filter hides

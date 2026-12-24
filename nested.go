@@ -149,10 +149,7 @@ func (n *nested) Load(_ context.Context, _ []Layer) ([]Layer, error) {
 		return nil, nil
 	}
 
-	n.mu.Lock()
-	n.version = snap.Version()
-	n.guard = snap.state().guard
-	n.mu.Unlock()
+	n.observe(snap)
 
 	out := make([]Layer, 0, len(snap.state().layers))
 
@@ -161,6 +158,14 @@ func (n *nested) Load(_ context.Context, _ []Layer) ([]Layer, error) {
 	}
 
 	return out, nil
+}
+
+// observe records the inner snapshot this aggregate's layers come from.
+func (n *nested) observe(snap *Snapshot) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+
+	n.version, n.guard = snap.Version(), snap.state().guard
 }
 
 // presented is an inner layer's source as this aggregate contributes it.
@@ -594,6 +599,29 @@ func (p *nestedPending) Discard(ctx context.Context) error {
 	p.committed = nil
 
 	return nil
+}
+
+// promoted tells every nested store in a committed write what was written
+// through it. Called once the whole write has landed, so that nothing published
+// has to be taken back.
+func promoted(ctx context.Context, p Pending) {
+	switch staged := p.(type) {
+	case *filteredPending:
+		promoted(ctx, staged.Pending)
+	case *nestedPending:
+		written := make(map[string]Pending, len(staged.staged))
+
+		for i, inner := range staged.staged {
+			promoted(ctx, inner)
+
+			written[staged.ids[i]] = inner
+		}
+
+		aggregate := staged.aggregate
+		if snap := aggregate.inner.adoptPromotion(ctx, written, aggregate.innerVersion()); snap != nil {
+			aggregate.observe(snap)
+		}
+	}
 }
 
 // wrap names the path to the failure rather than only its leaf.

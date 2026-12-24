@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -84,6 +85,10 @@ type store struct {
 	// unadopted names the backends whose last read differed from what is
 	// published and was then rejected. See noteReread.
 	unadopted map[string]bool
+
+	// unannounced is the configuration observers last knew, while an outer
+	// store's promotion has moved this one past it without telling them.
+	unannounced *Snapshot
 
 	// current is read without the lock. Readers load the pointer and work
 	// against an immutable snapshot, so a reload swapping it cannot disturb a
@@ -470,7 +475,7 @@ func (s *store) reload(ctx context.Context) (next *Snapshot, changed bool, err e
 		return nil, false, err
 	}
 
-	previous := s.current.Load()
+	previous := s.announced()
 	next = s.publish(loaded)
 
 	// A reload that produced identical configuration is not a change, and
@@ -761,6 +766,7 @@ func (s *store) OnReloadError(f func(error)) { s.notifier.addErrorFunc(f) }
 // publish installs a new snapshot. The caller must hold the lock.
 func (s *store) publish(loaded []backendLayers) *Snapshot {
 	s.loaded = loaded
+	s.unannounced = nil
 	clear(s.unadopted)
 
 	flat := flatten(loaded)
@@ -770,6 +776,68 @@ func (s *store) publish(loaded []backendLayers) *Snapshot {
 	s.current.Store(next)
 
 	return next
+}
+
+// announced is the configuration observers last knew. The caller must hold the
+// lock, and ask before publishing.
+func (s *store) announced() *Snapshot {
+	if s.unannounced != nil {
+		return s.unannounced
+	}
+
+	return s.current.Load()
+}
+
+// adoptPromotion publishes what an outer store has written through this one, by
+// backend ID. It returns nil if this store had moved on from version seen,
+// because the outer store hasn't read the rest of what is now published.
+//
+// Observers aren't told, because the outer store's lock is held and one may
+// write back through it. This store's own next reload tells them.
+func (s *store) adoptPromotion(ctx context.Context, written map[string]Pending, seen uint64) *Snapshot {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	moved := s.current.Load().Version() != seen
+	next := slices.Clone(s.loaded)
+	unadopted := maps.Clone(s.unadopted)
+
+	for i, bl := range next {
+		id := bl.backend.ID()
+
+		staged, ok := written[id]
+		if !ok {
+			continue
+		}
+
+		layers := staged.Layers()
+
+		// Whoever moved it may have read something newer than this write.
+		if moved {
+			if read, err := bl.backend.Load(ctx, flatten(next[:i])); err == nil {
+				layers = read
+			}
+		}
+
+		adopted, err := s.newBackendLayers(bl.backend, layers)
+		if err != nil {
+			unadopted[id] = true
+
+			continue
+		}
+
+		next[i] = adopted
+	}
+
+	announced := s.announced()
+	snap := s.publish(next)
+	s.unannounced, s.unadopted = announced, unadopted
+
+	if moved {
+		return nil
+	}
+
+	return snap
 }
 
 // routableOnly narrows the writable targets to those routing may CHOOSE.
@@ -1032,12 +1100,17 @@ func (s *store) apply(ctx context.Context, changes []Change) (*WriteReport, bool
 		return nil, false, err
 	}
 
+	for _, id := range order {
+		promoted(ctx, pending[id])
+	}
+
+	previous := s.announced()
 	next := s.publish(candidate)
 
 	// Whether the resolved configuration actually moved is decided here, on the
 	// same comparison a reload uses, so the two cannot disagree about what
 	// counts as a change.
-	return &WriteReport{Snapshot: next, Files: batch.written}, !sameConfiguration(current, next), nil
+	return &WriteReport{Snapshot: next, Files: batch.written}, !sameConfiguration(previous, next), nil
 }
 
 // prepare groups a plan by backend and stages the edits for each.
