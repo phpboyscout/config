@@ -112,6 +112,7 @@ One error value covering several "you cannot ask that of this" cases:
 | A nested store's write path | The edit named a layer the aggregate does not carry. |
 | `NewStore`, `Store.AddLayer` | Two sources share an ID, so provenance could not tell them apart. |
 | `Store.Apply` | One write goes through two names for the same file, such as a file and a symbolic link to it. Nothing is written. Put both changes through one name. |
+| `Store.Apply` | The YAML file holds a value or a list where the key needs a section, such as `server: off` when setting `server.port`. Remove or replace `server` first. |
 | `Store.Apply` | The change replaces or removes a whole section that a `Filtered` source is hiding keys in. Change its visible keys one by one. |
 | A write to a file | The edit's path is empty, or it addresses a later document of a file that does not exist yet. |
 

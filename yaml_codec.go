@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"maps"
+	"slices"
 	"strings"
 
 	"gitlab.com/phpboyscout/go/errors"
@@ -125,22 +127,9 @@ func (YAMLCodec) Empty() []byte { return nil }
 // Nothing here decodes values from that tree: the documents-versus-values
 // boundary is what keeps the two YAML parsers from disagreeing about types.
 func (YAMLCodec) Apply(path string, src []byte, edits []Edit) ([]byte, error) {
-	source := src
-
-	if needsSeed(source) {
-		// The file has no mapping to edit into: it is absent, empty, or holds
-		// only comments, blank lines or a bare document marker. Commenting a
-		// config file out entirely is an ordinary thing to do, and it must not
-		// make the file permanently unwritable.
-		//
-		// Whatever is already there is kept and the first key is rendered
-		// beneath it, so a commented-out header survives being written to.
-		seeded, remaining, err := seedDocument(path, source, edits)
-		if err != nil {
-			return nil, err
-		}
-
-		source, edits = seeded, remaining
+	source, edits, err := seedEmpty(path, src, edits)
+	if err != nil {
+		return nil, err
 	}
 
 	file, err := yamldoc.Parse(source, yamldoc.Options{})
@@ -251,7 +240,11 @@ func setPath(tx *yamldoc.Transaction, root yamldoc.Node, edit Edit) error {
 // already absent reaches the desired end state, so it is not worth failing a
 // batch over.
 func removePath(tx *yamldoc.Transaction, root yamldoc.Node, edit Edit) error {
-	container, step, _, err := walk(root, edit)
+	container, step, missing, err := walk(root, edit)
+	if errors.Is(err, errNotAMap) {
+		return nil
+	}
+
 	if err != nil {
 		return err
 	}
@@ -260,8 +253,15 @@ func removePath(tx *yamldoc.Transaction, root yamldoc.Node, edit Edit) error {
 		return refuseInherited(tx, container, edit, keyCaseOf(edit.CaseSensitive).split(edit.Path))
 	}
 
+	if len(missing) > 0 {
+		return nil
+	}
+
 	return tx.RemoveIfPresent(container, step)
 }
+
+// errNotAMap is a path that runs through something that isn't a map.
+var errNotAMap = fmt.Errorf("%w: a value or a list can't have settings beneath it", ErrInvalidTarget)
 
 // walk follows an edit's path as far as the document goes. It returns the last
 // container on the way, the step to take from it, and the segments beneath that step
@@ -281,19 +281,39 @@ func walk(root yamldoc.Node, edit Edit) (container yamldoc.Node, step yamldoc.St
 			break
 		}
 
-		child, err := container.Get(step)
+		child, err := mapAt(container, step)
 		if errors.Is(err, yamldoc.ErrNotFound) {
 			return container, step, segs[i+1:], nil
 		}
 
 		if err != nil {
-			return container, step, nil, err
+			return container, step, nil, fmt.Errorf("%w: %s", err, strings.Join(segs[:i+1], "."))
 		}
 
 		container = child
 	}
 
 	return container, step, nil, err
+}
+
+// mapAt is the map at a step. A null is as good as absent, because it holds nothing
+// a map would lose.
+func mapAt(container yamldoc.Node, step yamldoc.Step) (yamldoc.Node, error) {
+	child, err := container.Get(step)
+	if err != nil {
+		return child, err
+	}
+
+	if isNull(child) {
+		return child, yamldoc.ErrNotFound
+	}
+
+	info, err := child.Syntax()
+	if err == nil && (info.Kind == yamldoc.KindScalar || info.Kind == yamldoc.KindSequence) {
+		return child, errNotAMap
+	}
+
+	return child, err
 }
 
 // nestedMapping wraps value in one mapping per remaining segment so a single
@@ -311,101 +331,154 @@ func nestedMapping(segs []string, value any) (any, error) {
 	return value, nil
 }
 
-// seedDocument renders the first assignment as a block-style document and
-// returns it with the edits still to be applied.
+// seedEmpty gives every document that is about to be set into, and holds nothing,
+// a mapping to edit. It returns the edits still to be applied: a removal from a
+// document that holds nothing is already done.
 //
-// Creating a file is the one case where there is nothing to preserve, so the
-// value layer may render it. Every later edit goes back through yamldoc, which
-// is what keeps the boundary meaningful: the document layer owns editing, and
-// this owns only the moment before a document exists.
-func seedDocument(path string, original []byte, edits []Edit) ([]byte, []Edit, error) {
+// Commenting a config file out entirely is an ordinary thing to do, and it must
+// not make the file permanently unwritable. What is already there is kept, and the
+// first key goes beneath it.
+//
+// The mapping holds a placeholder rather than the first real value, because
+// rendering a user's value here would mean two emitters writing the same content,
+// and only yamldoc's escapes invisible and bidirectional characters. The
+// placeholder is removed in the same pass.
+func seedEmpty(path string, src []byte, edits []Edit) ([]byte, []Edit, error) {
+	empty, count := emptyDocuments(src)
+	if len(empty) == 0 {
+		return src, edits, nil
+	}
+
+	set := map[int]bool{}
+
 	for _, edit := range edits {
-		if edit.Document != 0 {
-			// Creating a file produces one document. Addressing a later one is
-			// a request that cannot be met, and saying so names the caller's
-			// mistake rather than reporting an internal invariant violation.
-			return nil, nil, fmt.Errorf(
-				"%w: %s does not exist, so it cannot be created with document %d",
-				ErrInvalidTarget, path, edit.Document)
+		if edit.Document >= count {
+			return nil, nil, fmt.Errorf("%w: %s has %d document(s), so there is no document %d to write to",
+				ErrInvalidTarget, path, count, edit.Document)
+		}
+
+		set[edit.Document] = set[edit.Document] || !edit.Remove
+	}
+
+	remaining := slices.DeleteFunc(slices.Clone(edits), func(edit Edit) bool {
+		_, isEmpty := empty[edit.Document]
+
+		return isEmpty && !set[edit.Document]
+	})
+
+	// Last first, so an insertion doesn't move the ones still to make.
+	for _, document := range slices.Backward(slices.Sorted(maps.Keys(empty))) {
+		if !set[document] {
+			continue
+		}
+
+		src = seed(src, empty[document])
+
+		remove := Remove(seedKey).asEdit()
+		remove.Document = document
+		remaining = append(remaining, remove)
+	}
+
+	return src, remaining, nil
+}
+
+// seed swaps a document's null for the placeholder. Everything left in the document
+// after that null is comments and blank lines, and the placeholder goes beneath it
+// with a line between, because a comment directly above a key is removed with it.
+func seed(src []byte, null span) []byte {
+	newline := "\n"
+	if bytes.Contains(src, []byte("\r\n")) {
+		newline = "\r\n"
+	}
+
+	before, end := src[:null.start], endOfDocument(src, null.end)
+	rest := src[null.end:end]
+
+	before = bytes.TrimRight(before, " \t")
+
+	// Alone on its line, the null takes the line with it.
+	if after, ok := bytes.CutPrefix(rest, []byte(newline)); ok && bytes.HasSuffix(before, []byte("\n")) {
+		rest = after
+	}
+
+	out := slices.Concat(before, rest)
+
+	if len(bytes.TrimSpace(out)) == 0 {
+		out = nil
+	}
+
+	if len(out) > 0 {
+		if out[len(out)-1] != '\n' {
+			out = append(out, newline...)
+		}
+
+		out = append(out, newline...)
+	}
+
+	return slices.Concat(out, []byte(seedKey+": null"+newline), src[end:])
+}
+
+// endOfDocument is the offset in src of the marker line that ends the document from
+// is in, or the end of src.
+func endOfDocument(src []byte, from int) int {
+	at := bytes.LastIndexByte(src[:from], '\n') + 1
+
+	for line := range bytes.Lines(src[at:]) {
+		if at >= from && (bytes.HasPrefix(line, []byte("---")) || bytes.HasPrefix(line, []byte("..."))) {
+			return at
+		}
+
+		at += len(line)
+	}
+
+	return len(src)
+}
+
+// span is a range of bytes.
+type span struct{ start, end int }
+
+// emptyDocuments finds the documents that hold nothing, and where their null is
+// written, and counts them all. A source with no document at all has one, empty.
+func emptyDocuments(src []byte) (map[int]span, int) {
+	file, err := yamldoc.Parse(src, yamldoc.Options{})
+	if err != nil {
+		// Left to Apply, which names the problem.
+		return nil, 0
+	}
+
+	docs, err := file.Snapshot().Documents()
+	if err != nil {
+		return nil, 0
+	}
+
+	if len(docs) == 0 {
+		return map[int]span{0: {start: 0, end: 0}}, 1
+	}
+
+	empty := map[int]span{}
+
+	for i, doc := range docs {
+		root, err := doc.Root()
+		if err != nil || !isNull(root) {
+			continue
+		}
+
+		if info, err := root.Syntax(); err == nil {
+			empty[i] = span{start: info.Location.Span.Start, end: info.Location.Span.End}
 		}
 	}
 
-	// A placeholder rather than the first real value. The document layer has
-	// nothing to edit into until a mapping exists, and rendering a user's value
-	// here to create one would mean two emitters writing the same kind of
-	// content — this one, and yamldoc for every key after it. They do not agree
-	// about quoting or escaping, and the guarantee that invisible and
-	// bidirectional characters are escaped is a property of yamldoc's emitter,
-	// so a value written by this path would sit outside it.
-	//
-	// The placeholder carries no user data, so nothing that matters is rendered
-	// here. Every real value is written by yamldoc, into the mapping this
-	// creates, and the placeholder is removed before anything is emitted.
-	// Separated by a blank line, so whatever was already in the file reads as a
-	// section comment rather than the placeholder's own. A head comment
-	// directly above a key is removed with it — the rule that makes deletion
-	// tidy — and without the blank line the file's header would go with the
-	// placeholder.
-	seeded := preamble(original)
-	if len(seeded) > 0 {
-		seeded = append(seeded, '\n')
-	}
+	return empty, len(docs)
+}
 
-	seeded = append(seeded, []byte(seedKey+": null\n")...)
+// isNull reports whether a node holds nothing, written out or not.
+func isNull(node yamldoc.Node) bool {
+	value, err := node.Value()
 
-	return seeded, append(edits, Remove(seedKey).asEdit()), nil
+	return err == nil && value == nil
 }
 
 // seedKey is the placeholder a created file is given so the document layer has
 // a mapping to edit into. It is removed in the same pass, so it never reaches
 // disk.
 const seedKey = "x-config-seed"
-
-// needsSeed reports whether a source has no mapping for an edit to land in.
-//
-// Byte-emptiness is not the same question. A file holding only comments, blank
-// lines or a bare document marker parses successfully and yields no mapping, so
-// yamldoc has nothing to set into and every write to it would fail.
-func needsSeed(source []byte) bool {
-	if len(source) == 0 {
-		return true
-	}
-
-	file, err := yamldoc.Parse(source, yamldoc.Options{})
-	if err != nil {
-		// Leave a genuinely malformed file to the parse error below, which
-		// names the problem properly.
-		return false
-	}
-
-	docs, err := file.Snapshot().Documents()
-	if err != nil || len(docs) == 0 {
-		return true
-	}
-
-	root, err := docs[0].Root()
-	if err != nil {
-		return true
-	}
-
-	info, err := root.Syntax()
-
-	return err != nil || info.Kind != yamldoc.KindMapping
-}
-
-// preamble returns the source with a trailing newline guaranteed, so rendered
-// content appended after it starts on its own line.
-func preamble(original []byte) []byte {
-	if len(original) == 0 {
-		return nil
-	}
-
-	out := make([]byte, 0, len(original)+1)
-	out = append(out, original...)
-
-	if out[len(out)-1] != '\n' {
-		out = append(out, '\n')
-	}
-
-	return out
-}
