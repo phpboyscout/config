@@ -321,7 +321,11 @@ func seedDocument(path string, original []byte, edits []Edit) ([]byte, []Edit, e
 	// directly above a key is removed with it — the rule that makes deletion
 	// tidy — and without the blank line the file's header would go with the
 	// placeholder.
-	seeded := append(preamble(original), '\n')
+	seeded := preamble(original)
+	if len(seeded) > 0 {
+		seeded = append(seeded, '\n')
+	}
+
 	seeded = append(seeded, []byte(seedKey+": null\n")...)
 
 	return seeded, append(edits, Remove(seedKey).asEdit()), nil

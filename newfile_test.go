@@ -98,3 +98,31 @@ func TestApply_ACreatedFileIsBlockStyle(t *testing.T) {
 		t.Errorf("a created file should be block style, got flow:\n%s", got)
 	}
 }
+
+func TestApply_ACreatedFileStartsAtItsFirstKey(t *testing.T) {
+	t.Parallel()
+
+	for name, files := range map[string]map[string]string{
+		"absent": {},
+		"empty":  {"/app.yaml": ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			filesystem := memFS(t, files)
+
+			s, err := NewStore(context.Background(), WithFiles(filesystem, "/app.yaml"))
+			if err != nil {
+				t.Fatalf("NewStore: %v", err)
+			}
+
+			if _, err := s.Apply(context.Background(), Set("a.b", "x")); err != nil {
+				t.Fatalf("Apply: %v", err)
+			}
+
+			if got, want := readFile(t, filesystem, "/app.yaml"), "a:\n  b: x\n"; got != want {
+				t.Errorf("created file = %q, want %q", got, want)
+			}
+		})
+	}
+}
