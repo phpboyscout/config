@@ -68,8 +68,12 @@ Every byte outside the edit survives: comments and their alignment, blank lines,
 indentation, key order, quoting style, block scalars, anchors, aliases, merge keys and the
 `---` marker. What a write does change is spelt by yamldoc: a new key is appended in block
 style at the file's own indentation, and a new value is spelt so it reads back as the type
-you gave. *Deliberate*: the file is the author's, and the module fixes nothing about its
+you gave. A string that looks like something else, such as `"2022-06-28"` or `"1_000"`, is
+written in quotes. *Deliberate*: the file is the author's, and the module fixes nothing about its
 layout on the way past.
+
+Quoting hundreds of such strings in one write is slow: 400 take about a second, and the time
+grows faster than their number. Other strings aren't affected.
 
 ### Key casing is not preserved for new keys
 

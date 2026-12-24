@@ -178,22 +178,7 @@ func (YAMLCodec) Apply(path string, src []byte, edits []Edit) ([]byte, error) {
 // Every command produces a new working revision, so the document is selected
 // afresh from the transaction's snapshot for each edit.
 func applyOne(tx *yamldoc.Transaction, path string, edit Edit) error {
-	snapshot, err := tx.Snapshot()
-	if err != nil {
-		return err
-	}
-
-	docs, err := snapshot.Documents()
-	if err != nil {
-		return err
-	}
-
-	if edit.Document >= len(docs) {
-		return fmt.Errorf("%w: %s has %d document(s), edit addressed document %d",
-			ErrInternal, path, len(docs), edit.Document)
-	}
-
-	root, err := docs[edit.Document].Root()
+	root, err := workingRoot(tx, path, edit.Document)
 	if err != nil {
 		return err
 	}
@@ -201,6 +186,10 @@ func applyOne(tx *yamldoc.Transaction, path string, edit Edit) error {
 	if !edit.Remove {
 		if err := setPath(tx, root, edit.Path, edit.Value, keyCaseOf(edit.CaseSensitive)); err != nil {
 			return fmt.Errorf("config: setting %s in %s: %w", edit.Path, path, err)
+		}
+
+		if err := quoteMisread(tx, path, edit); err != nil {
+			return fmt.Errorf("config: quoting %s in %s: %w", edit.Path, path, err)
 		}
 
 		return nil
@@ -211,6 +200,26 @@ func applyOne(tx *yamldoc.Transaction, path string, edit Edit) error {
 	}
 
 	return nil
+}
+
+// workingRoot selects a document's root as the transaction has it now.
+func workingRoot(tx *yamldoc.Transaction, path string, document int) (yamldoc.Node, error) {
+	snapshot, err := tx.Snapshot()
+	if err != nil {
+		return yamldoc.Node{}, err
+	}
+
+	docs, err := snapshot.Documents()
+	if err != nil {
+		return yamldoc.Node{}, err
+	}
+
+	if document >= len(docs) {
+		return yamldoc.Node{}, fmt.Errorf("%w: %s has %d document(s), edit addressed document %d",
+			ErrInternal, path, len(docs), document)
+	}
+
+	return docs[document].Root()
 }
 
 // setPath writes value at a dotted path under root, creating missing mapping
