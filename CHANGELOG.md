@@ -1,5 +1,29 @@
 # Changelog
 
+## [v0.23.0](https://gitlab.com/phpboyscout/go/config/-/releases/v0.23.0)
+
+[Compare to previous version](https://gitlab.com/phpboyscout/go/config/-/compare/v0.22.2...v0.23.0)
+
+### Notes
+
+- Flag support moved to its own package, `gitlab.com/phpboyscout/go/config/cliflags`, so a program that only reads configuration no longer builds pflag. Behaviour is unchanged, but callers must rename and add the import:
+
+  | Before | After |
+  |---|---|
+  | `config.WithFlags(fs, opts...)` | `cliflags.With(fs, opts...)` |
+  | `config.NewFlagBackend(fs, opts...)` | `cliflags.NewBackend(fs, opts...)` |
+  | `config.BindFlag(name, key)` | `cliflags.Bind(name, key)` |
+  | `config.FlagOption` | `cliflags.Option` |
+
+  A tool built on go-tool-base must wait for the go-tool-base release that uses the new package before taking this version.
+
+- `MatchPattern` and `ValidatePattern` apply the filters' key rule without a store. A malformed `Allow`, `Deny` or `Forbid` pattern (a blank segment, `**` before the last segment, or `*` inside a segment) now stops the store loading with `ErrInvalidPattern`; to cover everything beneath a section, end the pattern with `.**`.
+
+### Features
+
+- move flag support into the cliflags package ([00918f8](https://gitlab.com/phpboyscout/go/config/-/commit/00918f818ef0b5347855432243e3b7dff05488a7))
+- export the filter pattern matcher and refuse malformed patterns ([871ad70](https://gitlab.com/phpboyscout/go/config/-/commit/871ad700b2d428b44042638082bef77afe8a1dcf))
+
 ## [v0.22.2](https://gitlab.com/phpboyscout/go/config/-/releases/v0.22.2)
 
 [Compare to previous version](https://gitlab.com/phpboyscout/go/config/-/compare/v0.22.1...v0.22.2)
