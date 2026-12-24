@@ -50,6 +50,10 @@ Where the filesystem can resolve symlinks (the "Symlinks" column under
 [Watch for changes](#watch-for-changes)), a config file reached through one is written *through*
 it rather than having the link replaced with a regular file. Elsewhere the path is used as given.
 
+Under a `BasePathFs`, a link that leads outside the base path is refused with an error, and
+nothing is changed. A `BasePathFs` held inside another wrapper isn't visible to the adapter, so
+links there are used as afero reports them.
+
 A read-only afero filesystem, such as `afero.NewReadOnlyFs`, refuses writes with afero's own
 error, which matches `fs.ErrPermission`. The adapter passes it through unchanged rather than
 translating it to `config.ErrReadOnlyFS`.

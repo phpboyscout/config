@@ -113,8 +113,13 @@ remote reader never sees a half-written file.
 
 The commit prefers the `posix-rename@openssh.com` extension for an **atomic overwrite**, and
 `Wrap` checks once, from the live connection, whether the server advertises it. OpenSSH does.
-Without the extension the adapter tries a plain rename. If that fails because the target
-exists, it removes the target and renames again, which leaves a narrow non-atomic window.
+Without the extension the adapter tries a plain rename. If the server refuses it, the adapter
+moves the old file aside, renames the new one into place, and only then deletes the old one. A
+reader that looks in between finds no file. If the second rename is refused too, the old file
+is put back and `Apply` returns the error.
+
+If the connection drops in between, the old file stays beside the target under a name ending
+`.previous`, and the error names it. Rename it back by hand.
 
 The adapter prefers the strongest primitive available, but it cannot enforce what the far side
 does with `rename(2)` over its own storage.

@@ -159,11 +159,15 @@ deletes the file.
 
 !!! warning "What writing cannot promise"
 
-    - **Not atomic across keys, or within one.** Three keys is three file writes, and
-      each goes straight to the filesystem's `WriteFile` with no staging rename. Rollback
-      undoes a partial batch best-effort, restoring the old value or removing a file
-      that did not exist before. There is no `..data` trick available to a general
-      directory. That is the kubelet's mechanism, not a filesystem primitive.
+    - **Not atomic across keys.** Each file is staged beside its target and renamed, so
+      a reader never sees half a value. But three keys is three renames. If one fails,
+      the files already written are put back. If they can't all be, `Apply` returns
+      `config.ErrPartialCommit` naming each one. There is no `..data` trick available to
+      a general directory. That is the kubelet's mechanism, not a filesystem primitive.
+    - **The directory itself must be writable**, because files are replaced by renaming.
+      A read-only file in a writable directory is replaced.
+    - **A link is written through**, straight to the file it points at and with no staging,
+      because renaming over it would replace the link.
     - **Conflict detection compares content**, because a file has no version. It
       compares the whole directory against what the last load saw, so a change to a
       sibling key counts as a conflict, as does a key gained or lost. It catches
@@ -235,6 +239,8 @@ It is what keeps the layout and the `subPath` warning below true.
 | `config.ErrInvalidTarget` | With `WithPrefix`, a write named a path outside the prefix; or a write would make a key both a value and a parent, such as `database` beside an existing `database.host`. | Write under the prefix, or to another layer; or remove the other key in the same change. |
 | `config.ErrBackendUnsafe` | One key is both a value and a parent, such as files `database` and `database.host`, or two files resolve to one key. | Rename or remove one of the files. |
 | `config.ErrConflict` | Something in the directory changed, or a key appeared or vanished, since the last load. | Reload and apply again. |
+| "listed in the directory but not there to read" | A file in the listing can't be found, usually a link to nothing. A running store keeps the values it had. | Remove the link, or restore what it points at. |
+| `config.ErrPartialCommit` | A write of several keys failed, and not every file could be put back. | The error names each one. Correct them by hand. |
 | `config.ErrSensitiveLeak` | With `WithSensitive`, a write to one of the layer's keys would land in a plainer layer. | Change the value at its source, or make the backend writable. |
 
 ## Limits
