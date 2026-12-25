@@ -1,5 +1,39 @@
 # Changelog
 
+## [v0.24.0](https://gitlab.com/phpboyscout/go/config/-/releases/v0.24.0)
+
+[Compare to previous version](https://gitlab.com/phpboyscout/go/config/-/compare/v0.23.0...v0.24.0)
+
+### Notes
+
+- The temporary file beside a config file being written is now named `<target>.<random>.yamldoc-tmp`. The suffix is unchanged.
+
+- After a rejected reload or a failed write, a later write to a source somebody else has changed returns `ErrConflict` instead of overwriting their change. If their change is what makes the configuration invalid, fix the source directly or build a new store over it.
+
+- A write to a key a `Filtered` source denies now goes to the next writable layer, as documented. With no such layer it fails with `ErrNoWritableLayer`, and pinned to the filtered source it fails with `ErrInvalidTarget`. An allow list is held to the same rule.
+
+- A write that breaks a `Constrained` source's rules is refused with `ErrForbiddenKey` or `ErrInvalidConfig` in every case, including when a whole section is set. `Remove` of a forbidden key now works, so an invalid file can be repaired.
+
+- Some writes that should have returned `ErrSensitiveLeak` were accepted, and now return it: through a nested store, and when a whole section is set at once.
+
+- `Store.ApplyWithReport` writes exactly as `Apply` does, and also returns the SHA-256 of each file before and after the write, so a tool that keeps file hashes no longer has to read the file again.
+
+### Features
+
+- report the hash of each file a write replaced ([430fa99](https://gitlab.com/phpboyscout/go/config/-/commit/430fa990e5d2add1602df23f1ff96e05512f1261))
+
+### Bug Fixes
+
+- **deps**: update go modules ([a3ae8d7](https://gitlab.com/phpboyscout/go/config/-/commit/a3ae8d7d7795043f11a95fbee9f009e9aef3b9d7))
+- **write**: give each staged file a random name ([27eb0c9](https://gitlab.com/phpboyscout/go/config/-/commit/27eb0c99c8464f217f2cd46d6fc9c72d9c4d24bc))
+- **store**: refuse a write over content the store read but rejected ([300fc80](https://gitlab.com/phpboyscout/go/config/-/commit/300fc80bcb37fd9eb24e5ec0ff7d96bda2388c4f))
+- **store**: apply a filter to writes as it is applied to reads ([f61b733](https://gitlab.com/phpboyscout/go/config/-/commit/f61b73378c6bd5a0a24632b8fd0dfa20b938e022))
+- **store**: hold every write to its source's constraints ([a50e1ba](https://gitlab.com/phpboyscout/go/config/-/commit/a50e1ba5ff63ba9bdcefd8a9b3df543aae0ed9cc))
+- **store**: judge ErrSensitiveLeak by layer and by the values written ([0c8bac8](https://gitlab.com/phpboyscout/go/config/-/commit/0c8bac8882032ef49ba64769270b95ecfcf8b429))
+- refuse to write an edit reverted while Apply runs ([299efa7](https://gitlab.com/phpboyscout/go/config/-/commit/299efa70f76d959309d9c2807ebb8d9d09e9c969))
+- start a new YAML file at its first key ([e307302](https://gitlab.com/phpboyscout/go/config/-/commit/e3073029559cbacab96e7312a8a6ac4d0693e021))
+- refuse one write through two names for the same file ([8f3ac4c](https://gitlab.com/phpboyscout/go/config/-/commit/8f3ac4cb315f524b0a9784e76b6d1ed14894ef8d))
+
 ## [v0.23.0](https://gitlab.com/phpboyscout/go/config/-/releases/v0.23.0)
 
 [Compare to previous version](https://gitlab.com/phpboyscout/go/config/-/compare/v0.22.2...v0.23.0)
