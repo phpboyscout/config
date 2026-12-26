@@ -1,5 +1,27 @@
 # Changelog
 
+## [v0.24.1](https://gitlab.com/phpboyscout/go/config/-/releases/v0.24.1)
+
+[Compare to previous version](https://gitlab.com/phpboyscout/go/config/-/compare/v0.24.0...v0.24.1)
+
+### Notes
+
+- A watched file that is removed or renamed and then written again is noticed, as documented. Before, watching that file ended for good and nothing was reported. A native watch whose event queue overflows also carries on by polling, and reloads at once in case it missed a change.
+
+- `ErrPartialCommit` now says what state every source in the write is in, with the keys that were going to it: failed, written and not put back, put back, or never written. That includes each source of a nested store, whose own partial commit used to come back as an ordinary error. When a nested store's write fails and is fully undone, the error now lists its sources too, so its text has changed. It also wraps every rollback error, where it used to keep only the first. A running store can't repair a file that somebody else has made invalid: correct the file directly, or build a new store over it.
+
+- `Apply` now returns `ErrSensitiveLeak` for a key that a sensitive source holds under a name with a dot in it, as it already did for a nested one.
+
+- The message for a value outside a field's `enum` is now `this value is not allowed`, with the allowed values in the hint. Code that matches the whole old message needs changing.
+
+### Bug Fixes
+
+- **watch**: keep watching a file that goes away and comes back ([bbef483](https://gitlab.com/phpboyscout/go/config/-/commit/bbef483e105f1a19a19e220cdef5f9cd1b79be62))
+- **store**: account for every source in ErrPartialCommit ([90815f0](https://gitlab.com/phpboyscout/go/config/-/commit/90815f0a1094991cd037484f990c68e9711a047d))
+- match a sensitive source's keys by their full path ([3fa9844](https://gitlab.com/phpboyscout/go/config/-/commit/3fa9844c099578fc77c29e387c1698ee0e7b0d4d))
+- **validate**: word an enum failure like the others ([c9bb022](https://gitlab.com/phpboyscout/go/config/-/commit/c9bb0227f92dfcffbda89e0ca1f53d8e163d815d))
+- **deps**: update module gitlab.com/phpboyscout/go/errors to v0.4.2 ([a65698c](https://gitlab.com/phpboyscout/go/config/-/commit/a65698c112c4d8b00c8b4cc734fe10f75823fed9))
+
 ## [v0.24.0](https://gitlab.com/phpboyscout/go/config/-/releases/v0.24.0)
 
 [Compare to previous version](https://gitlab.com/phpboyscout/go/config/-/compare/v0.23.0...v0.24.0)
