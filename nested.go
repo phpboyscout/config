@@ -590,7 +590,7 @@ func (p *nestedPending) undo(ctx context.Context) map[string]error {
 	stuck := map[string]error{}
 
 	for i, committed := range slices.Backward(p.committed) {
-		if err := committed.Rollback(ctx); err != nil {
+		if err := undoing(ctx, committed.Rollback); err != nil {
 			stuck[p.ids[i]] = err
 		}
 	}
@@ -643,6 +643,6 @@ func (p *nestedPending) wrap(i int, err error) error {
 // discardEach abandons staged writes that will not be committed.
 func discardEach(ctx context.Context, staged []Pending) {
 	for _, p := range staged {
-		_ = p.Discard(ctx)
+		_ = undoing(ctx, p.Discard)
 	}
 }

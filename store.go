@@ -1297,7 +1297,7 @@ func rollbackAll(ctx context.Context, pending map[string]Pending, committed []st
 	stuck := map[string]error{}
 
 	for _, id := range committed {
-		if err := pending[id].Rollback(ctx); err != nil {
+		if err := undoing(ctx, pending[id].Rollback); err != nil {
 			stuck[id] = err
 		}
 	}
@@ -1354,8 +1354,20 @@ func (s *store) keysBySource(plan *Plan) map[string][]string {
 
 func discardAll(ctx context.Context, pending map[string]Pending) {
 	for _, p := range pending {
-		_ = p.Discard(ctx)
+		_ = undoing(ctx, p.Discard)
 	}
+}
+
+// undoTimeout is how long one source has to undo its part of a failed write.
+const undoTimeout = 10 * time.Second
+
+// undoing runs undo even when ctx is what ended the write, since a source across
+// a network can't undo anything with a cancelled one.
+func undoing(ctx context.Context, undo func(context.Context) error) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), undoTimeout)
+	defer cancel()
+
+	return undo(ctx)
 }
 
 // rebuild assembles the next layer set: written sources contribute what was

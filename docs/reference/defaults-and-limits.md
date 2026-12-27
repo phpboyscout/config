@@ -75,7 +75,8 @@ files, by writing them atomically or by keeping settings that change together in
 | Mode of a config file that **already exists** | Unchanged | Whatever mode its owner chose is their decision. Staging through a temporary file must not quietly tighten it. |
 | Mode of a directory this module creates | `0750` | Created only when writing into a directory that does not exist yet. |
 | Staging file name | `<target>.<random>.yamldoc-tmp` | Written beside the target and renamed over it. Unique per write, so no two writers stage over each other, in one process or in several. |
-| Symbolic-link hops followed before writing | `16`, with cycle detection | A configuration file managed by a dotfile tool is routinely a symlink into a tracked repository, and a rename would replace the link rather than write through it. |
+| Symbolic-link hops followed before writing | `40`, as on Linux | A configuration file managed by a dotfile tool is routinely a symlink into a tracked repository, and a rename would replace the link rather than write through it. |
+| Time each source has to undo its part of a failed write, and again to tidy up after it | 10 seconds each | Runs even if the context given to `Apply` was cancelled, so a cancelled `Apply` can take up to 20 seconds a source to return. |
 
 Conflict detection compares a **SHA-256 hash of the content**, not the modification time.
 Timestamp granularity varies and is coarse on some filesystems, so an edit that preserves a

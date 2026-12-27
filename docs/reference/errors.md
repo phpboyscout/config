@@ -222,6 +222,10 @@ between is lost, and nothing reports it. Some adapters for remote stores do look
 Configuration, for example, leaves a setting alone if it has changed since the write, and
 reports it here.
 
+Undoing carries on when the context you gave `Apply` was what ended the write. Each source gets up
+to 10 seconds for it and 10 more to tidy up, so a cancelled `Apply` can take up to 20 seconds a
+source to return.
+
 There is no automatic recovery. Read the message, inspect the named sources, and reconcile
 by hand.
 
