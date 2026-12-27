@@ -113,7 +113,11 @@ type Pending interface {
 }
 
 // filePending is staged content for one file.
-type filePending struct {
+type filePending struct{ *filePendingRef }
+
+type filePendingRef struct{ *filePendingState }
+
+type filePendingState struct {
 	backend *codecBackend
 	// original is the file's content when Prepare ran, retained so a commit
 	// that fails partway through a batch can be undone.

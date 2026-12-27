@@ -75,4 +75,25 @@
 // consuming those settings declares a one-method interface over its own struct
 // and never imports this one, which is what keeps configuration from spreading
 // through a codebase.
+//
+// # Printing and logging
+//
+// A Store, a View, a Plan and the types around them print and log what they are,
+// such as a name, a key or a count, and never a configuration value. The text is
+// for people and may change in any release.
+//
+// Key names do print, so a program that builds keys from user data puts that data
+// in its logs. These cases print values:
+//
+//   - A value taken out, such as by [View.Get], [View.Explain] or [Layer.Leaves].
+//   - JSON made from [Layer], [Change], [Edit], [Operation], [Plan],
+//     [NamedSource], [Section] or [SectionChange]. That includes a JSON log where
+//     one sits inside a slice or another struct.
+//   - One of those types in an unexported field of another struct, where fmt
+//     can't call its methods.
+//   - One of those types given to %w, or to %p by value.
+//
+// JSON made from a [Store], [Snapshot], [View] or [ObservedSection] is {}. A JSON
+// log writes the text when one is logged on its own, and {} when it sits inside a
+// slice or another struct.
 package config

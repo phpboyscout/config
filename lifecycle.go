@@ -55,7 +55,7 @@ func (l *lifecycle) track(stop func()) (untrack func(), ok bool) {
 // order of declaration, as defers do.
 func WithCloser(c io.Closer) StoreOption {
 	return func(s *Store) {
-		s.life.closers = append(s.life.closers, c)
+		s.state().life.closers = append(s.state().life.closers, c)
 	}
 }
 
@@ -72,6 +72,10 @@ func WithCloser(c io.Closer) StoreOption {
 // Close is safe to call more than once; only the first call does anything. A
 // closer that fails does not stop the rest, and their errors are joined.
 func (s *Store) Close() error {
+	return s.state().Close()
+}
+
+func (s *store) Close() error {
 	s.life.mu.Lock()
 
 	if s.life.closed.Load() {
@@ -112,22 +116,22 @@ func (s *Store) Close() error {
 
 // awaitInFlight returns once no load or write holds the Store lock. Anything
 // that takes the lock afterwards sees the Store closed and refuses.
-func (s *Store) awaitInFlight() {
+func (s *store) awaitInFlight() {
 	s.mu.Lock()
 	s.mu.Unlock() //nolint:staticcheck // SA2001: the empty section is the point; it is a barrier.
 }
 
-func (s *Store) isClosed() bool { return s.life.closed.Load() }
+func (s *store) isClosed() bool { return s.life.closed.Load() }
 
 // refusedAsClosed reports an error that is this Store declining a request
 // after Close, which is not a source failing and so is never published.
-func (s *Store) refusedAsClosed(err error) bool {
+func (s *store) refusedAsClosed(err error) bool {
 	return s.isClosed() && errors.Is(err, ErrStoreClosed)
 }
 
 // abandon closes what a failed NewStore was handed, so a caller who receives no
 // Store has nothing left to release.
-func (s *Store) abandon(err error) error {
+func (s *store) abandon(err error) error {
 	if cerr := s.Close(); cerr != nil {
 		return errors.Join(err, cerr)
 	}

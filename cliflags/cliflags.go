@@ -6,6 +6,9 @@ package cliflags
 
 import (
 	"context"
+	"fmt"
+	"io"
+	"log/slog"
 	"strings"
 
 	"github.com/spf13/pflag"
@@ -21,6 +24,10 @@ type backend struct {
 	// its own name with dashes converted to dots.
 	names map[string]string
 }
+
+func (b *backend) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, b.ID()) }
+
+func (b *backend) LogValue() slog.Value { return slog.StringValue(b.ID()) }
 
 // Option configures the flag backend.
 type Option func(*backend)

@@ -35,6 +35,33 @@ var (
 // interleave, so a reader never observes a partially applied change, and two
 // writers cannot both decide to write and then overwrite one another.
 type Store struct {
+	// ref is an atomic value because a zero Store is usable, so its first use
+	// may come from two goroutines. It holds a *storeRef.
+	ref atomic.Value
+}
+
+// storeRef keeps fmt away from the state, as print.go explains.
+type storeRef struct{ *store }
+
+// state returns the shared state, creating it for a zero Store.
+func (s *Store) state() *store {
+	if s == nil {
+		return nil
+	}
+
+	if ref, ok := s.ref.Load().(*storeRef); ok {
+		return ref.store
+	}
+
+	s.ref.CompareAndSwap(nil, &storeRef{&store{unadopted: map[string]bool{}}})
+
+	ref, _ := s.ref.Load().(*storeRef)
+
+	return ref.store
+}
+
+// store is a Store's state, and does its work.
+type store struct {
 	// mu serialises everything that mutates state: loading, and later,
 	// applying changes. It is deliberately a plain mutex rather than a
 	// read-write lock — reads do not take it at all, because they go through
@@ -92,7 +119,7 @@ type backendLayers struct {
 
 // newBackendLayers normalises what a backend returned, refusing a layer whose
 // keys collide.
-func (s *Store) newBackendLayers(backend Backend, layers []Layer) (backendLayers, error) {
+func (s *store) newBackendLayers(backend Backend, layers []Layer) (backendLayers, error) {
 	normalisedLayers, spellings, err := normalised(layers, s.keys)
 	if err != nil {
 		return backendLayers{}, err
@@ -108,7 +135,7 @@ type StoreOption func(*Store)
 // added, and later ones take precedence.
 func WithBackend(b Backend) StoreOption {
 	return func(s *Store) {
-		s.backends = append(s.backends, b)
+		s.state().backends = append(s.state().backends, b)
 	}
 }
 
@@ -117,7 +144,7 @@ func WithBackend(b Backend) StoreOption {
 func WithFiles(filesystem FS, paths ...string) StoreOption {
 	return func(s *Store) {
 		for _, p := range paths {
-			s.backends = append(s.backends, NewFileBackend(filesystem, p))
+			s.state().backends = append(s.state().backends, NewFileBackend(filesystem, p))
 		}
 	}
 }
@@ -130,7 +157,7 @@ func WithFiles(filesystem FS, paths ...string) StoreOption {
 func WithReaders(sources ...NamedSource) StoreOption {
 	return func(s *Store) {
 		for _, src := range sources {
-			s.backends = append(s.backends, NewReaderBackend(src.Name, src.Content))
+			s.state().backends = append(s.state().backends, NewReaderBackend(src.Name, src.Content))
 		}
 	}
 }
@@ -148,7 +175,7 @@ type NamedSource struct {
 // added.
 func WithEnv(prefix string, opts ...EnvOption) StoreOption {
 	return func(s *Store) {
-		s.backends = append(s.backends, NewEnvBackend(prefix, opts...))
+		s.state().backends = append(s.state().backends, NewEnvBackend(prefix, opts...))
 	}
 }
 
@@ -164,7 +191,7 @@ func WithEnv(prefix string, opts ...EnvOption) StoreOption {
 // application has said it cannot use.
 func WithSchema(schema Schema) StoreOption {
 	return func(s *Store) {
-		s.schema = schema
+		s.state().schema = schema
 	}
 }
 
@@ -173,7 +200,7 @@ func WithSchema(schema Schema) StoreOption {
 // configuration.
 func RequireFirstSource() StoreOption {
 	return func(s *Store) {
-		s.requireFirst = true
+		s.state().requireFirst = true
 	}
 }
 
@@ -200,11 +227,13 @@ func RequireFirstSource() StoreOption {
 // cannot be parsed — still returns nil, because there is no configuration to
 // hand back.
 func NewStore(ctx context.Context, opts ...StoreOption) (*Store, error) {
-	s := &Store{unadopted: map[string]bool{}}
+	out := &Store{}
 
 	for _, opt := range opts {
-		opt(s)
+		opt(out)
 	}
+
+	s := out.state()
 
 	if len(s.backends) == 0 {
 		return nil, s.abandon(ErrNoSources)
@@ -236,13 +265,13 @@ func NewStore(ctx context.Context, opts ...StoreOption) (*Store, error) {
 
 	if err := s.Reload(ctx); err != nil {
 		if errors.Is(err, ErrInvalidConfig) {
-			return s, err
+			return out, err
 		}
 
 		return nil, s.abandon(err)
 	}
 
-	return s, nil
+	return out, nil
 }
 
 // AddLayer contributes configuration from an in-memory source at runtime, at
@@ -267,6 +296,10 @@ func NewStore(ctx context.Context, opts ...StoreOption) (*Store, error) {
 // in place would make every later reload fail on content the caller has no way
 // to withdraw.
 func (s *Store) AddLayer(ctx context.Context, name string, r io.Reader) error {
+	return s.state().AddLayer(ctx, name, r)
+}
+
+func (s *store) AddLayer(ctx context.Context, name string, r io.Reader) error {
 	if s.notifier.insideObserver() {
 		return ErrWriteFromObserver
 	}
@@ -305,7 +338,7 @@ func (s *Store) AddLayer(ctx context.Context, name string, r io.Reader) error {
 }
 
 // adoptBackend appends a backend at the highest precedence.
-func (s *Store) adoptBackend(b Backend) error {
+func (s *store) adoptBackend(b Backend) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -326,7 +359,7 @@ func (s *Store) adoptBackend(b Backend) error {
 // layer another goroutine added in between — and that caller was told its
 // AddLayer succeeded, so its configuration would silently read back as absent.
 // Only the layer that failed is withdrawn.
-func (s *Store) withdrawBackend(name string) {
+func (s *store) withdrawBackend(name string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -347,6 +380,10 @@ func (s *Store) withdrawBackend(name string) {
 // caller, so a sequence of reads against one snapshot is coherent even if a
 // reload lands midway.
 func (s *Store) Snapshot() *Snapshot {
+	return s.state().Snapshot()
+}
+
+func (s *store) Snapshot() *Snapshot {
 	return s.current.Load()
 }
 
@@ -357,6 +394,10 @@ func (s *Store) Snapshot() *Snapshot {
 // partly the old values and partly the new is worse than either, and worse
 // than refusing.
 func (s *Store) Reload(ctx context.Context) error {
+	return s.state().Reload(ctx)
+}
+
+func (s *store) Reload(ctx context.Context) error {
 	// Reloading from an observer cascades exactly as writing does: the reload
 	// publishes, which notifies, which reloads again.
 	if s.notifier.insideObserver() {
@@ -386,7 +427,7 @@ func (s *Store) Reload(ctx context.Context) error {
 
 // reload swaps in a new configuration under the lock, reporting whether
 // anything actually changed. The caller notifies, outside the lock.
-func (s *Store) reload(ctx context.Context) (next *Snapshot, changed bool, err error) {
+func (s *store) reload(ctx context.Context) (next *Snapshot, changed bool, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -446,7 +487,7 @@ func sameConfiguration(a, b *Snapshot) bool {
 		return false
 	}
 
-	return reflect.DeepEqual(a.values, b.values)
+	return reflect.DeepEqual(a.state().values, b.state().values)
 }
 
 // validate checks a candidate against the schema without publishing it.
@@ -454,7 +495,7 @@ func sameConfiguration(a, b *Snapshot) bool {
 // Building a throwaway snapshot is deliberate: validation must see exactly
 // what a caller would, including how the layers merge, rather than inspecting
 // them individually and hoping the resolved result agrees.
-func (s *Store) validate(loaded []backendLayers) error {
+func (s *store) validate(loaded []backendLayers) error {
 	errs := s.violations(loaded)
 	if len(errs) == 0 {
 		return nil
@@ -476,7 +517,7 @@ func (s *Store) validate(loaded []backendLayers) error {
 // layer may legitimately be invalid alone and valid once merged — a base
 // omitting a key its overlay supplies — so only the resolved result can be
 // judged.
-func (s *Store) violations(loaded []backendLayers) []ValidationError {
+func (s *store) violations(loaded []backendLayers) []ValidationError {
 	if isNil(s.schema) && len(s.validators) == 0 && !anyConstrained(loaded) {
 		return nil
 	}
@@ -520,7 +561,7 @@ func (s *Store) violations(loaded []backendLayers) []ValidationError {
 // path would drift, and the failure mode is nasty: a write that validates,
 // lands, and is then rejected by the reload it triggers, leaving the file
 // changed and the process on last-known-good.
-func (s *Store) validateChange(before, after []backendLayers) error {
+func (s *store) validateChange(before, after []backendLayers) error {
 	if isNil(s.schema) && len(s.validators) == 0 && !anyConstrained(after) {
 		return nil
 	}
@@ -586,7 +627,7 @@ func diffViolations(before, after []ValidationError) (introduced, existing []Val
 // loadAll reads every backend in order, building the layer list.
 //
 // The caller must hold the lock.
-func (s *Store) loadAll(ctx context.Context) ([]backendLayers, error) {
+func (s *store) loadAll(ctx context.Context) ([]backendLayers, error) {
 	loaded := make([]backendLayers, 0, len(s.backends))
 
 	for i, backend := range s.backends {
@@ -630,7 +671,7 @@ func (s *Store) loadAll(ctx context.Context) ([]backendLayers, error) {
 
 // reread builds the layers a backend has just loaded, noting whether they differ
 // from the published ones.
-func (s *Store) reread(backend Backend, layers []Layer) (backendLayers, error) {
+func (s *store) reread(backend Backend, layers []Layer) (backendLayers, error) {
 	bl, err := s.newBackendLayers(backend, layers)
 	if err != nil {
 		s.unadopted[backend.ID()] = true
@@ -649,7 +690,7 @@ func (s *Store) reread(backend Backend, layers []Layer) (backendLayers, error) {
 // Loading advances a backend's own fingerprint, so if this read is then rejected
 // the backend can no longer tell that the Store is behind it. [Store.publish]
 // clears the record, because publishing adopts every read.
-func (s *Store) noteReread(backend Backend, layers []Layer) {
+func (s *store) noteReread(backend Backend, layers []Layer) {
 	for _, bl := range s.loaded {
 		if bl.backend.ID() == backend.ID() {
 			s.unadopted[backend.ID()] = !sameLayers(bl.layers, layers)
@@ -661,7 +702,7 @@ func (s *Store) noteReread(backend Backend, layers []Layer) {
 
 // refuseUnadopted reports a conflict where a backend holds content the Store has
 // read but never published. The caller must hold the lock.
-func (s *Store) refuseUnadopted(id string) error {
+func (s *store) refuseUnadopted(id string) error {
 	if s.unadopted[id] {
 		return fmt.Errorf("%w: %s", ErrConflict, id)
 	}
@@ -676,15 +717,23 @@ func sameLayers(a, b []Layer) bool {
 }
 
 // AddObserver registers a component to be told when configuration changes.
-func (s *Store) AddObserver(o Observable) { s.notifier.addObserver(o) }
+func (s *Store) AddObserver(o Observable) { s.state().AddObserver(o) }
+
+func (s *store) AddObserver(o Observable) { s.notifier.addObserver(o) }
 
 // AddObserverFunc registers a function to be told when configuration changes.
-func (s *Store) AddObserverFunc(f func(Observed) error) {
+func (s *Store) AddObserverFunc(f func(Observed) error) { s.state().AddObserverFunc(f) }
+
+func (s *store) AddObserverFunc(f func(Observed) error) {
 	s.notifier.addObserver(ObserverFunc(f))
 }
 
 // Observers returns the registered observers, for tests and diagnostics.
 func (s *Store) Observers() []Observable {
+	return s.state().Observers()
+}
+
+func (s *store) Observers() []Observable {
 	s.notifier.mu.Lock()
 	defer s.notifier.mu.Unlock()
 
@@ -696,24 +745,28 @@ func (s *Store) Observers() []Observable {
 // Separate from OnReloadError because the two mean different things: a
 // rejected reload means the configuration did not change, whereas a failing
 // observer means it did and one component could not keep up.
-func (s *Store) OnObserverError(f func(error)) { s.notifier.addObserveErrorFunc(f) }
+func (s *Store) OnObserverError(f func(error)) { s.state().OnObserverError(f) }
+
+func (s *store) OnObserverError(f func(error)) { s.notifier.addObserveErrorFunc(f) }
 
 // OnReloadError registers a callback for reloads that were rejected.
 //
 // Rejections travel on their own channel because nothing changed: telling
 // observers "configuration changed" when it did not would have them re-read
 // values identical to the ones they hold.
-func (s *Store) OnReloadError(f func(error)) { s.notifier.addErrorFunc(f) }
+func (s *Store) OnReloadError(f func(error)) { s.state().OnReloadError(f) }
+
+func (s *store) OnReloadError(f func(error)) { s.notifier.addErrorFunc(f) }
 
 // publish installs a new snapshot. The caller must hold the lock.
-func (s *Store) publish(loaded []backendLayers) *Snapshot {
+func (s *store) publish(loaded []backendLayers) *Snapshot {
 	s.loaded = loaded
 	clear(s.unadopted)
 
 	flat := flatten(loaded)
 
 	next := newSnapshot(s.version.Add(1), flat, s.keys)
-	next.guard = s.leakGuard()
+	next.state().guard = s.leakGuard()
 	s.current.Store(next)
 
 	return next
@@ -750,7 +803,7 @@ type pinOnlyBackend interface {
 }
 
 // pinOnlySources reports the layers that may be named but never routed at.
-func (s *Store) pinOnlySources() map[Source]bool {
+func (s *store) pinOnlySources() map[Source]bool {
 	var out map[Source]bool
 
 	for _, bl := range s.loaded {
@@ -773,7 +826,7 @@ func (s *Store) pinOnlySources() map[Source]bool {
 
 // loadedBackends returns the backends this store was built from, for a nested
 // aggregate to reduce their capabilities into its own.
-func (s *Store) loadedBackends() []Backend {
+func (s *store) loadedBackends() []Backend {
 	out := make([]Backend, 0, len(s.backends))
 	out = append(out, s.backends...)
 
@@ -796,6 +849,10 @@ func (s *Store) loadedBackends() []Backend {
 // [Sources] is a different question — what is in this store, readable or not —
 // and stays as it is.
 func (s *Store) WritableTargets() []Source {
+	return s.state().WritableTargets()
+}
+
+func (s *store) WritableTargets() []Source {
 	// Locked for the same reason Sources is: the backend list is replaced
 	// wholesale by AddLayer, so an unsynchronised read races the slice header.
 	s.mu.Lock()
@@ -806,6 +863,10 @@ func (s *Store) WritableTargets() []Source {
 
 // Sources returns the identity of every backend, in precedence order.
 func (s *Store) Sources() []string {
+	return s.state().Sources()
+}
+
+func (s *store) Sources() []string {
 	// Locked because AddLayer replaces the backend list wholesale, so reading
 	// it unsynchronised races a write to the slice header itself.
 	s.mu.Lock()
@@ -824,6 +885,10 @@ func (s *Store) Sources() []string {
 // The result is exactly what Apply would execute, so a dry run cannot drift
 // from the real thing the way a separate preview implementation would.
 func (s *Store) Plan(changes ...Change) (*Plan, error) {
+	return s.state().Plan(changes...)
+}
+
+func (s *store) Plan(changes ...Change) (*Plan, error) {
 	// Snapshot taken under the same lock as the routing inputs. Releasing it
 	// first let a concurrent write publish in between, so the plan could route
 	// pre-write layers against a post-write snapshot and preview a target the
@@ -839,7 +904,7 @@ func (s *Store) Plan(changes ...Change) (*Plan, error) {
 // routes gathers what routing chooses between.
 //
 // The caller must hold the lock.
-func (s *Store) routes() routes {
+func (s *store) routes() routes {
 	order := s.sourceOrder()
 
 	return routes{
@@ -862,6 +927,10 @@ func (s *Store) routes() routes {
 //
 // Use [Store.ApplyWithReport] to learn exactly what was written to each file.
 func (s *Store) Apply(ctx context.Context, changes ...Change) (*Snapshot, error) {
+	return s.state().Apply(ctx, changes...)
+}
+
+func (s *store) Apply(ctx context.Context, changes ...Change) (*Snapshot, error) {
 	report, err := s.ApplyWithReport(ctx, changes...)
 	if err != nil {
 		return nil, err
@@ -876,6 +945,10 @@ func (s *Store) Apply(ctx context.Context, changes ...Change) (*Snapshot, error)
 // The hashes come from memory, so an edit someone else makes straight after the
 // write never appears in them. The report is nil on any error.
 func (s *Store) ApplyWithReport(ctx context.Context, changes ...Change) (*WriteReport, error) {
+	return s.state().ApplyWithReport(ctx, changes...)
+}
+
+func (s *store) ApplyWithReport(ctx context.Context, changes ...Change) (*WriteReport, error) {
 	if s.notifier.insideObserver() {
 		return nil, ErrWriteFromObserver
 	}
@@ -911,7 +984,7 @@ func (s *Store) ApplyWithReport(ctx context.Context, changes ...Change) (*WriteR
 	return report, nil
 }
 
-func (s *Store) apply(ctx context.Context, changes []Change) (*WriteReport, bool, error) {
+func (s *store) apply(ctx context.Context, changes []Change) (*WriteReport, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -972,7 +1045,7 @@ func (s *Store) apply(ctx context.Context, changes []Change) (*WriteReport, bool
 // Grouping matters: a file is read, edited and written once per apply however
 // many changes target it. Editing per change would reparse the same document
 // repeatedly, and a settings screen saving fifty fields would pay for it.
-func (s *Store) prepare(ctx context.Context, plan *Plan) (map[string]Pending, []string, error) {
+func (s *store) prepare(ctx context.Context, plan *Plan) (map[string]Pending, []string, error) {
 	owners := s.backendBySource()
 
 	// Grouped by the owning backend rather than by the target's name, so a
@@ -1064,7 +1137,7 @@ func verifyAll(ctx context.Context, pending map[string]Pending, order []string) 
 // narrows the window in which a partially applied set can be observed to the
 // duration of the renames, and it fails in the safe direction: everything
 // likely to go wrong has already happened during prepare.
-func (s *Store) commitAll(ctx context.Context, pending map[string]Pending, order []string, plan *Plan) error {
+func (s *store) commitAll(ctx context.Context, pending map[string]Pending, order []string, plan *Plan) error {
 	// Ordered, not by map iteration. D14 commits sequentially so that a failure
 	// leaves an "everything up to N succeeded" prefix; a random order forfeits
 	// exactly that property, because which targets committed before the failure
@@ -1135,7 +1208,7 @@ func sourceAndKeys(id string, keys map[string][]string) string {
 
 // keysBySource lists the paths a plan writes, by the ID of the backend it
 // writes them to.
-func (s *Store) keysBySource(plan *Plan) map[string][]string {
+func (s *store) keysBySource(plan *Plan) map[string][]string {
 	owners := s.backendBySource()
 	keys := map[string][]string{}
 
@@ -1160,7 +1233,7 @@ func discardAll(ctx context.Context, pending map[string]Pending) {
 // The pairing recorded at load is what makes this correct. Matching layers to
 // backends by name would work for files and silently drop any backend whose
 // layers are named after something else, such as an environment variable.
-func (s *Store) rebuild(ctx context.Context, pending map[string]Pending) ([]backendLayers, error) {
+func (s *store) rebuild(ctx context.Context, pending map[string]Pending) ([]backendLayers, error) {
 	next := make([]backendLayers, 0, len(s.loaded))
 
 	for _, bl := range s.loaded {
@@ -1241,7 +1314,7 @@ func writableOnly(order []Source) []Source {
 // aimed at a file that does not exist. Such a target matches nothing in the
 // snapshot, so its position — and therefore what outranks it — cannot be
 // recovered from the layers alone.
-func (s *Store) sourceOrder() []Source {
+func (s *store) sourceOrder() []Source {
 	var out []Source
 
 	for _, bl := range s.loaded {
@@ -1302,7 +1375,7 @@ func synthesisedSource(b Backend) Source {
 //
 // Keyed by dotted path rather than by source, because the guard's question is
 // about the path. The Source is carried so the refusal can name what owns it.
-func (s *Store) sensitiveWithheld() map[string]Source {
+func (s *store) sensitiveWithheld() map[string]Source {
 	var out map[string]Source
 
 	for _, bl := range s.loaded {
@@ -1357,11 +1430,11 @@ type leakGuard struct {
 	withheld  map[string]Source
 }
 
-func (s *Store) leakGuard() leakGuard {
+func (s *store) leakGuard() leakGuard {
 	return leakGuard{sensitive: s.sensitiveSources(), withheld: s.sensitiveWithheld()}
 }
 
-func (s *Store) sensitiveSources() map[Source]bool {
+func (s *store) sensitiveSources() map[Source]bool {
 	var out map[Source]bool
 
 	mark := func(src Source) {
@@ -1430,7 +1503,7 @@ func ensureUniqueIDs(backends []Backend) error {
 //
 // Keyed by the whole Source rather than by name, because two layers may share a
 // name while differing in kind and belong to different backends.
-func (s *Store) backendBySource() map[Source]Backend {
+func (s *store) backendBySource() map[Source]Backend {
 	out := make(map[Source]Backend, len(s.loaded))
 
 	for _, bl := range s.loaded {
@@ -1454,7 +1527,7 @@ func (s *Store) backendBySource() map[Source]Backend {
 // A target no layer carries, such as a synthesised one, takes the path as given.
 //
 // The caller must hold the lock.
-func (s *Store) respell(target Source, path string) string {
+func (s *store) respell(target Source, path string) string {
 	if s.keys.exact() {
 		return path
 	}
@@ -1492,6 +1565,10 @@ func (s *Store) respell(target Source, path string) string {
 // still overrides it. A [WatchableBackend] may implement [PollIntervalHinter]
 // directly, just as a filesystem may.
 func (s *Store) Watch(ctx context.Context, opts ...WatchOption) (stop func(), err error) {
+	return s.state().Watch(ctx, opts...)
+}
+
+func (s *store) Watch(ctx context.Context, opts ...WatchOption) (stop func(), err error) {
 	if s.isClosed() {
 		return nil, ErrStoreClosed
 	}
@@ -1561,7 +1638,7 @@ func (s *Store) Watch(ctx context.Context, opts ...WatchOption) (stop func(), er
 
 // watchEach starts every backend's watch, stopping those already started if
 // one fails.
-func (s *Store) watchEach(
+func (s *store) watchEach(
 	ctx context.Context, cfg watchConfig, watchable []WatchableBackend, onChange func(),
 ) ([]func(), error) {
 	var stops []func()
@@ -1593,7 +1670,7 @@ func (s *Store) watchEach(
 
 // trackWatch hands Close a watch's stop, refusing the watch if the Store
 // closed while it was being set up.
-func (s *Store) trackWatch(stop func()) (func(), error) {
+func (s *store) trackWatch(stop func()) (func(), error) {
 	var once sync.Once
 
 	var untrack func()
@@ -1625,7 +1702,7 @@ func (s *Store) trackWatch(stop func()) (func(), error) {
 // call wants minutes, not the 2-second default suited to a local file. An
 // explicit [WithPollInterval] always wins, including one of exactly 2 seconds,
 // which is why it is recorded as set rather than compared with the default.
-func (s *Store) watchInterval(cfg watchConfig, b WatchableBackend) time.Duration {
+func (s *store) watchInterval(cfg watchConfig, b WatchableBackend) time.Duration {
 	if cfg.intervalSet {
 		return cfg.interval
 	}
@@ -1641,7 +1718,7 @@ func (s *Store) watchInterval(cfg watchConfig, b WatchableBackend) time.Duration
 
 // watchedPaths lists the paths of file-backed sources, for an injected watcher
 // that expects them.
-func (s *Store) watchedPaths() []string {
+func (s *store) watchedPaths() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -1717,7 +1794,7 @@ func WithWatcher(w Watcher) WatchOption {
 // for its path and filesystem meant only a backend defined in this package
 // could ever be watched, and a consumer supplying its own — the one thing
 // WithBackend exists for — was silently omitted while Watch reported success.
-func (s *Store) watchableBackends() []WatchableBackend {
+func (s *store) watchableBackends() []WatchableBackend {
 	// Same reason as Sources: AddLayer reassigns s.backends under the lock.
 	s.mu.Lock()
 	defer s.mu.Unlock()

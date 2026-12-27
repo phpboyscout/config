@@ -174,7 +174,11 @@ type Capabilities struct {
 // is read once at startup and contributes a layer like any other, so it takes
 // part in precedence and provenance rather than being a special case. Its
 // content is YAML, decoded through the same codec as a YAML file.
-type readerBackend struct {
+type readerBackend struct{ *readerRef }
+
+type readerRef struct{ *readerState }
+
+type readerState struct {
 	name    string
 	content []byte
 	// kind is what this source reports as, so provenance distinguishes a
@@ -189,13 +193,13 @@ type readerBackend struct {
 // The name appears in provenance, so give it something a user would recognise
 // — "embedded:defaults.yaml" rather than "reader1".
 func NewReaderBackend(name string, content []byte) Backend {
-	return &readerBackend{name: name, content: content, kind: SourceDefault}
+	return &readerBackend{&readerRef{&readerState{name: name, content: content, kind: SourceDefault}}}
 }
 
 // newOverrideBackend returns an in-memory source that reports as a runtime
 // override rather than a compiled-in default.
 func newOverrideBackend(name string, content []byte) Backend {
-	return &readerBackend{name: name, content: content, kind: SourceOverride}
+	return &readerBackend{&readerRef{&readerState{name: name, content: content, kind: SourceOverride}}}
 }
 
 func (b *readerBackend) ID() string { return b.name }

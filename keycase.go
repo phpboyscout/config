@@ -19,7 +19,7 @@ var ErrKeyCaseMismatch = errors.NewSentinel("config.key_case_mismatch", "config:
 // lookup, write, filter and view. Without it the Store folds keys to lower
 // case. Spec 0015.
 func WithCaseSensitiveKeys() StoreOption {
-	return func(s *Store) { s.keys = keysExact }
+	return func(s *Store) { s.state().keys = keysExact }
 }
 
 // KeyCaseBinder is an optional interface for a backend that holds or forwards

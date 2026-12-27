@@ -51,25 +51,24 @@ func Constrained(b Backend, opts ...ConstraintOption) Backend {
 		return b
 	}
 
-	con := &constrained{inner: b, rules: c}
+	con := &constrained{&constrainedRef{&constrainedState{inner: b, rules: c}}}
 
 	// Exactly the optional interfaces the inner backend has, and no others —
 	// the capability-honesty rule the filesystem adapters established. A
 	// decorator that quietly added or dropped one would change how the Store
 	// treats the source merely because it was constrained.
-	writable, isWritable := b.(WritableBackend)
-	watchable, isWatchable := b.(WatchableBackend)
+	var isWritable, isWatchable bool
+
+	con.write, isWritable = b.(WritableBackend)
+	con.watch, isWatchable = b.(WatchableBackend)
 
 	switch {
 	case isWritable && isWatchable:
-		return &constrainedWritableWatchable{
-			constrainedWritable: constrainedWritable{constrained: con, write: writable},
-			watch:               watchable,
-		}
+		return &constrainedWritableWatchable{constrainedWritable{con}}
 	case isWritable:
-		return &constrainedWritable{constrained: con, write: writable}
+		return &constrainedWritable{con}
 	case isWatchable:
-		return &constrainedWatchable{constrained: con, watch: watchable}
+		return &constrainedWatchable{con}
 	default:
 		return con
 	}
@@ -114,8 +113,15 @@ func ConstraintName(name string) ConstraintOption {
 }
 
 // constrained is the read half.
-type constrained struct {
-	inner   Backend
+type constrained struct{ *constrainedRef }
+
+type constrainedRef struct{ *constrainedState }
+
+type constrainedState struct {
+	inner Backend
+	// write and watch are inner again, nil where it isn't one.
+	write   WritableBackend
+	watch   WatchableBackend
 	rules   constraint
 	binding keyCaseBinding
 }
@@ -136,7 +142,7 @@ func (c *constrained) sensitiveLayer(s Source) bool        { return innerSensiti
 func (c *constrained) refusesPath(p string, v any) bool    { return innerRefusesPath(c.inner, p, v) }
 func (c *constrained) takesKey(key, leaf []string) bool    { return innerTakesKey(c.inner, key, leaf) }
 func (c *constrained) hasConstraint() bool                 { return true }
-func (c *constrained) nestedStore() *Store                 { return innerNestedStore(c.inner) }
+func (c *constrained) nestedStore() *store                 { return innerNestedStore(c.inner) }
 
 // BindKeyCase forwards, then records the mode its Forbid patterns match in.
 func (c *constrained) BindKeyCase(caseSensitive bool) error {
@@ -225,8 +231,6 @@ func (c *constrained) forbids(path string) bool {
 
 type constrainedWritable struct {
 	*constrained
-
-	write WritableBackend
 }
 
 // Prepare refuses a write to a forbidden key rather than letting it through.
@@ -258,8 +262,6 @@ func (c *constrainedWritable) Prepare(ctx context.Context, edits []Edit) (Pendin
 
 type constrainedWatchable struct {
 	*constrained
-
-	watch WatchableBackend
 }
 
 func (c *constrainedWatchable) Watch(ctx context.Context, interval time.Duration, onChange func()) (func(), error) {
@@ -268,8 +270,6 @@ func (c *constrainedWatchable) Watch(ctx context.Context, interval time.Duration
 
 type constrainedWritableWatchable struct {
 	constrainedWritable
-
-	watch WatchableBackend
 }
 
 func (c *constrainedWritableWatchable) Watch(ctx context.Context, interval time.Duration, onChange func()) (func(), error) {

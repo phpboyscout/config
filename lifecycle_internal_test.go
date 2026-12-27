@@ -18,13 +18,13 @@ func TestLockedPathsRecheckClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	s.life.closed.Store(true)
+	s.state().life.closed.Store(true)
 
-	if _, _, err := s.reload(context.Background()); !errors.Is(err, ErrStoreClosed) {
+	if _, _, err := s.state().reload(context.Background()); !errors.Is(err, ErrStoreClosed) {
 		t.Errorf("reload under the lock: want ErrStoreClosed, got %v", err)
 	}
 
-	if _, _, err := s.apply(context.Background(), []Change{Set("a", 2)}); !errors.Is(err, ErrStoreClosed) {
+	if _, _, err := s.state().apply(context.Background(), []Change{Set("a", 2)}); !errors.Is(err, ErrStoreClosed) {
 		t.Errorf("apply under the lock: want ErrStoreClosed, got %v", err)
 	}
 }

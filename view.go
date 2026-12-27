@@ -33,6 +33,10 @@ func NewView(snap *Snapshot) *View {
 
 // View returns a typed read surface over the Store's current snapshot.
 func (s *Store) View() *View {
+	return s.state().View()
+}
+
+func (s *store) View() *View {
 	return NewView(s.Snapshot())
 }
 
@@ -47,6 +51,10 @@ func (s *Store) View() *View {
 // can be kept indefinitely: it would pin parsed configuration in memory and
 // serve values that quietly grew arbitrarily old.
 func (s *Store) With(fn func(*View) error) error {
+	return s.state().With(fn)
+}
+
+func (s *store) With(fn func(*View) error) error {
 	return fn(s.View())
 }
 
@@ -114,7 +122,7 @@ func (v *View) SectionExists(path string) bool {
 	}
 
 	if v.qualify(path) == "" {
-		return len(v.pinned().values) > 0
+		return len(v.pinned().state().values) > 0
 	}
 
 	got, ok := v.pinned().Get(v.qualify(path))

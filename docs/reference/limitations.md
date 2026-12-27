@@ -12,6 +12,17 @@ guarantee, and a few are simply not built yet. Each says which.
 Everything here is stated because a constraint nobody wrote down is indistinguishable from a
 bug you have not hit yet.
 
+## Printing
+
+### A layer or a change can still print its values from inside your own struct
+
+`Store`, `View`, `Snapshot` and `ObservedSection` never print a value, however you hold them. `Layer`,
+`Change`, `Edit`, `Operation`, `Plan`, `NamedSource`, `Section` and `SectionChange` have exported fields, so
+there are places the module can't reach: an unexported field of your own struct, and JSON. Log the type
+itself rather than a struct or JSON holding it. Key names print everywhere. *Deliberate;* the
+[package documentation](https://pkg.go.dev/gitlab.com/phpboyscout/go/config#hdr-Printing_and_logging) lists
+every case.
+
 ## Writes
 
 ### There is no cross-source transaction

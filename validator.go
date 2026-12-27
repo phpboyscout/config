@@ -83,7 +83,7 @@ func WithSchemaAt(prefix string, schema Schema, opts ...MountOption) StoreOption
 			opt(&m)
 		}
 
-		store.validators = append(store.validators, m)
+		store.state().validators = append(store.state().validators, m)
 	}
 }
 
@@ -114,6 +114,10 @@ func Required(m *mounted) { m.required = true }
 // violates a registered schema never becomes live. This is the same check,
 // asked again on demand.
 func (s *Store) Validate(paths ...string) *ValidationResult {
+	return s.state().Validate(paths...)
+}
+
+func (s *store) Validate(paths ...string) *ValidationResult {
 	if s == nil {
 		return &ValidationResult{}
 	}
@@ -157,7 +161,7 @@ func validateAgainst(snap *Snapshot, mounts []mounted, paths []string) *Validati
 	result := &ValidationResult{}
 
 	for _, m := range mounts {
-		if !withinAny(m.at, paths, snap.keys) {
+		if !withinAny(m.at, paths, snap.state().keys) {
 			continue
 		}
 

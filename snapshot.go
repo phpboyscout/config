@@ -13,6 +13,22 @@ import (
 // straddle a reload and observe a mixture of old and new state. Nothing
 // mutates a Snapshot after construction; a reload produces a new one.
 type Snapshot struct {
+	ref *snapshotRef
+}
+
+// snapshotRef keeps fmt away from the state, as print.go explains.
+type snapshotRef struct{ *snapshotState }
+
+// state is never nil: a nil or zero snapshot reads as empty configuration.
+func (s *Snapshot) state() *snapshotState {
+	if s == nil || s.ref == nil {
+		return &snapshotState{}
+	}
+
+	return s.ref.snapshotState
+}
+
+type snapshotState struct {
 	layers  []Layer
 	values  map[string]any
 	origin  map[string]Source
@@ -41,13 +57,13 @@ func newSnapshot(version uint64, layers []Layer, keys keyCase) *Snapshot {
 
 	values, origin := mergeLayers(owned)
 
-	return &Snapshot{
+	return &Snapshot{ref: &snapshotRef{&snapshotState{
 		layers:  owned,
 		values:  values,
 		origin:  origin,
 		version: version,
 		keys:    keys,
-	}
+	}}}
 }
 
 // CaseSensitiveKeys reports whether this snapshot compares keys exactly, as
@@ -61,7 +77,7 @@ func (s *Snapshot) keyCase() keyCase {
 		return keysFolded
 	}
 
-	return s.keys
+	return s.state().keys
 }
 
 // Version is a monotonically increasing counter, incremented for every
@@ -72,7 +88,7 @@ func (s *Snapshot) Version() uint64 {
 		return 0
 	}
 
-	return s.version
+	return s.state().version
 }
 
 // Get returns the effective value at a dotted path.
@@ -81,12 +97,12 @@ func (s *Snapshot) Get(path string) (any, bool) {
 		return nil, false
 	}
 
-	segs := s.keys.split(path)
+	segs := s.state().keys.split(path)
 	if len(segs) == 0 {
 		return nil, false
 	}
 
-	found, ok := lookup(s.values, segs)
+	found, ok := lookup(s.state().values, segs)
 	if !ok {
 		return nil, false
 	}
@@ -112,7 +128,7 @@ func (s *Snapshot) Has(path string) bool {
 		return false
 	}
 
-	segs := s.keys.split(path)
+	segs := s.state().keys.split(path)
 	if len(segs) == 0 {
 		return false
 	}
@@ -122,7 +138,7 @@ func (s *Snapshot) Has(path string) bool {
 	// This is the module's hottest predicate — IsSet, Sub and the per-field
 	// probe behind UnmarshalSection all land here — so the copy is worth
 	// avoiding rather than inheriting.
-	_, ok := lookup(s.values, segs)
+	_, ok := lookup(s.state().values, segs)
 
 	return ok
 }
@@ -142,7 +158,7 @@ func (s *Snapshot) Origin(path string) (Source, bool) {
 		return Source{}, false
 	}
 
-	src, ok := s.origin[s.keys.path(path)]
+	src, ok := s.state().origin[s.state().keys.path(path)]
 
 	return src, ok
 }
@@ -158,14 +174,14 @@ func (s *Snapshot) DefinedIn(path string) []Source {
 		return nil
 	}
 
-	segs := s.keys.split(path)
+	segs := s.state().keys.split(path)
 	if len(segs) == 0 {
 		return nil
 	}
 
 	var found []Source
 
-	for _, layer := range s.layers {
+	for _, layer := range s.state().layers {
 		if _, ok := lookup(layer.Values, segs); ok {
 			found = append(found, layer.Source)
 		}
@@ -187,9 +203,9 @@ func (s *Snapshot) Layers() []Layer {
 		return nil
 	}
 
-	out := make([]Layer, 0, len(s.layers))
+	out := make([]Layer, 0, len(s.state().layers))
 
-	for _, l := range s.layers {
+	for _, l := range s.state().layers {
 		out = append(out, Layer{Source: l.Source, Values: cloneMap(l.Values)})
 	}
 
@@ -203,7 +219,7 @@ func (s *Snapshot) Values() map[string]any {
 		return map[string]any{}
 	}
 
-	return cloneMap(s.values)
+	return cloneMap(s.state().values)
 }
 
 // Keys returns every leaf path in the snapshot, sorted.
@@ -216,8 +232,8 @@ func (s *Snapshot) Keys() []string {
 		return nil
 	}
 
-	keys := make([]string, 0, len(s.origin))
-	for k := range s.origin {
+	keys := make([]string, 0, len(s.state().origin))
+	for k := range s.state().origin {
 		keys = append(keys, k)
 	}
 

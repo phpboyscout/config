@@ -15,6 +15,23 @@ var ErrNoMergeFunc = errors.NewSentinel("config.no_merge_func", "config: section
 // ObservedSection stores the latest typed snapshot of an observed config
 // section.
 type ObservedSection[T any] struct {
+	ref *observedRef[T]
+}
+
+// observedRef keeps fmt away from the state, as print.go explains.
+type observedRef[T any] struct{ *observedSection[T] }
+
+// state is never nil: a zero ObservedSection only reads, so it reads as empty.
+func (s *ObservedSection[T]) state() *observedSection[T] {
+	if s.ref == nil {
+		return &observedSection[T]{}
+	}
+
+	return s.ref.observedSection
+}
+
+// observedSection is an ObservedSection's state, and does its work.
+type observedSection[T any] struct {
 	mu      sync.RWMutex
 	current *Section[T]
 	version uint64
@@ -31,7 +48,7 @@ type ObservedSection[T any] struct {
 }
 
 // markPrimed records that an initial delivery is no longer appropriate.
-func (s *ObservedSection[T]) markPrimed() {
+func (s *observedSection[T]) markPrimed() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -54,6 +71,10 @@ func (s *ObservedSection[T]) markPrimed() {
 // Returns nil when no apply callback was registered, and whatever the callback
 // returns otherwise.
 func (s *ObservedSection[T]) ApplyInitial() error {
+	return s.state().ApplyInitial()
+}
+
+func (s *observedSection[T]) ApplyInitial() error {
 	s.mu.Lock()
 
 	if s.primed || s.apply == nil || s.current == nil {
@@ -82,6 +103,10 @@ func (s *ObservedSection[T]) ApplyInitial() error {
 
 // Value returns the latest complete settings snapshot.
 func (s *ObservedSection[T]) Value() T {
+	return s.state().Value()
+}
+
+func (s *observedSection[T]) Value() T {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
@@ -98,6 +123,10 @@ func (s *ObservedSection[T]) Value() T {
 // must treat the returned value as read-only and call Current again when they
 // need to observe a later reload.
 func (s *ObservedSection[T]) Current() *T {
+	return s.state().Current()
+}
+
+func (s *observedSection[T]) Current() *T {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
@@ -110,6 +139,10 @@ func (s *ObservedSection[T]) Current() *T {
 
 // Exists reports whether the latest snapshot came from an explicit section.
 func (s *ObservedSection[T]) Exists() bool {
+	return s.state().Exists()
+}
+
+func (s *observedSection[T]) Exists() bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
@@ -119,6 +152,10 @@ func (s *ObservedSection[T]) Exists() bool {
 // Version returns the latest settings version. It starts at 1 after the initial
 // snapshot and increments only when a later reload changes the observed section.
 func (s *ObservedSection[T]) Version() uint64 {
+	return s.state().Version()
+}
+
+func (s *observedSection[T]) Version() uint64 {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
@@ -138,7 +175,7 @@ func (s *ObservedSection[T]) Version() uint64 {
 // each other — and this is the one component that caches what it is told, so an
 // out-of-order delivery left it holding older values under a higher version:
 // permanently stale, while reporting itself current to anyone watching Version.
-func (s *ObservedSection[T]) storeIfNewer(
+func (s *observedSection[T]) storeIfNewer(
 	section Section[T],
 	source uint64,
 	equal func(a, b Section[T]) bool,
@@ -278,7 +315,7 @@ func ObserveSection[T any](
 		}
 	}
 
-	observed := &ObservedSection[T]{}
+	observed := &observedSection[T]{}
 
 	reader := readerFor(binder)
 
@@ -322,7 +359,7 @@ func ObserveSection[T any](
 		})
 	}
 
-	return observed, nil
+	return &ObservedSection[T]{ref: &observedRef[T]{observed}}, nil
 }
 
 func loadObservedSection[T any](

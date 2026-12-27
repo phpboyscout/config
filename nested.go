@@ -70,7 +70,7 @@ func Nested(s *Store, id string, opts ...NestedOption) Backend {
 		opt(&cfg)
 	}
 
-	n := &nested{inner: s, id: id, promotable: cfg.promotable}
+	n := &nested{inner: &storeRef{s.state()}, id: id, promotable: cfg.promotable}
 	if cfg.promotable {
 		// Writability is a type, not a flag, for the same reason it is on
 		// Backend: a read-only aggregate that implemented Prepare would be
@@ -85,7 +85,7 @@ func Nested(s *Store, id string, opts ...NestedOption) Backend {
 
 // nested is a Store presented as a Backend.
 type nested struct {
-	inner      *Store
+	inner      *storeRef
 	id         string
 	promotable bool
 
@@ -151,12 +151,12 @@ func (n *nested) Load(_ context.Context, _ []Layer) ([]Layer, error) {
 
 	n.mu.Lock()
 	n.version = snap.Version()
-	n.guard = snap.guard
+	n.guard = snap.state().guard
 	n.mu.Unlock()
 
-	out := make([]Layer, 0, len(snap.layers))
+	out := make([]Layer, 0, len(snap.state().layers))
 
-	for _, l := range snap.layers {
+	for _, l := range snap.state().layers {
 		out = append(out, Layer{Source: n.presented(l.Source), Values: cloneMap(l.Values)})
 	}
 
@@ -276,20 +276,20 @@ func (n *nested) Watch(ctx context.Context, interval time.Duration, onChange fun
 // storeHolder is a backend that is, or decorates, a nested Store. A type
 // assertion on *nested would miss the promotable variant and every decorator.
 type storeHolder interface {
-	nestedStore() *Store
+	nestedStore() *store
 }
 
-func (n *nested) nestedStore() *Store { return n.inner }
+func (n *nested) nestedStore() *store { return n.inner.store }
 
 // nestedStores reports the stores reachable through a backend, including the
 // one it wraps, so composition can be checked for a store appearing twice.
-func nestedStores(b Backend) []*Store {
+func nestedStores(b Backend) []*store {
 	inner := innerNestedStore(b)
 	if inner == nil {
 		return nil
 	}
 
-	out := []*Store{inner}
+	out := []*store{inner}
 	for _, backend := range inner.backends {
 		out = append(out, nestedStores(backend)...)
 	}
@@ -306,8 +306,8 @@ func nestedStores(b Backend) []*Store {
 // itself and provenance would name a layer that occurs more than once in the
 // order. Enforcement is identity alone, which leaves no room for a reachability
 // analysis to be subtly wrong.
-func ensureTree(self *Store, backends []Backend) error {
-	seen := map[*Store]bool{self: true}
+func ensureTree(self *store, backends []Backend) error {
+	seen := map[*store]bool{self: true}
 
 	for _, b := range backends {
 		for _, s := range nestedStores(b) {
@@ -445,7 +445,7 @@ func (n *nestedWritable) Prepare(ctx context.Context, edits []Edit) (Pending, er
 		staged = append(staged, p)
 	}
 
-	return &nestedPending{aggregate: n, staged: staged, ids: order, keys: keys}, nil
+	return &nestedPending{&nestedPendingRef{&nestedPendingState{aggregate: n, staged: staged, ids: order, keys: keys}}}, nil
 }
 
 var errNestedRollback = errors.New("undoing the nested write failed")
@@ -457,7 +457,11 @@ var errNestedRollback = errors.New("undoing the nested write failed")
 // Pending being an interface: each inner backend keeps its own conflict check
 // and its own rollback, and this fans out to them in a fixed order so a failure
 // names a stable set.
-type nestedPending struct {
+type nestedPending struct{ *nestedPendingRef }
+
+type nestedPendingRef struct{ *nestedPendingState }
+
+type nestedPendingState struct {
 	aggregate *nestedWritable
 	staged    []Pending
 	ids       []string
@@ -482,9 +486,9 @@ func (p *nestedPending) Layers() []Layer {
 		return nil
 	}
 
-	out := make([]Layer, 0, len(snap.layers))
+	out := make([]Layer, 0, len(snap.state().layers))
 
-	for _, l := range snap.layers {
+	for _, l := range snap.state().layers {
 		if staged, ok := replaced[l.Source]; ok {
 			out = append(out, Layer{Source: l.Source, Values: cloneMap(staged.Values)})
 

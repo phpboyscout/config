@@ -399,12 +399,12 @@ func (h hintingFS) PollInterval() time.Duration { return h.hint }
 func TestCodecBackend_ReportsItsFilesystemsPollIntervalHint(t *testing.T) {
 	t.Parallel()
 
-	hinting := &codecBackend{fs: hintingFS{FS: wrapAfero(afero.NewMemMapFs()), hint: 90 * time.Second}}
+	hinting := &codecBackend{&codecRef{&codecState{fs: hintingFS{FS: wrapAfero(afero.NewMemMapFs()), hint: 90 * time.Second}}}}
 	if got := hinting.PollInterval(); got != 90*time.Second {
 		t.Errorf("PollInterval() = %v, want the filesystem's 90s hint", got)
 	}
 
-	plain := &codecBackend{fs: wrapAfero(afero.NewMemMapFs())}
+	plain := &codecBackend{&codecRef{&codecState{fs: wrapAfero(afero.NewMemMapFs())}}}
 	if got := plain.PollInterval(); got != 0 {
 		t.Errorf("PollInterval() = %v, want 0 so the Store keeps its own", got)
 	}

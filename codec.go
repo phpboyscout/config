@@ -58,7 +58,7 @@ type EditingCodec interface {
 // advertising a capability at the type level and failing at call time. A file on
 // a filesystem is always watchable, so both shapes implement [WatchableBackend].
 func NewCodecBackend(filesystem FS, path string, codec Codec) Backend {
-	base := &codecBackend{fs: filesystem, path: path, codec: codec}
+	base := &codecBackend{&codecRef{&codecState{fs: filesystem, path: path, codec: codec}}}
 
 	if edit, ok := codec.(EditingCodec); ok {
 		return &editingBackend{codecBackend: base, edit: edit}
@@ -74,7 +74,11 @@ func NewCodecBackend(filesystem FS, path string, codec Codec) Backend {
 // codec owns decoding and editing, and this owns everything a file needs whoever
 // wrote it. It is the read-only shape; [editingBackend] adds the write path when
 // the codec can edit.
-type codecBackend struct {
+type codecBackend struct{ *codecRef }
+
+type codecRef struct{ *codecState }
+
+type codecState struct {
 	// onWatchError, when set, is told when watching this file degrades and the
 	// fallback cannot be established either.
 	onWatchError func(error)
@@ -316,7 +320,7 @@ func (b *editingBackend) Prepare(ctx context.Context, edits []Edit) (Pending, er
 			ErrBackendParse, b.path, err)
 	}
 
-	return &filePending{
+	return &filePending{&filePendingRef{&filePendingState{
 		backend:     b.codecBackend,
 		original:    original,
 		existed:     existed,
@@ -326,7 +330,7 @@ func (b *editingBackend) Prepare(ctx context.Context, edits []Edit) (Pending, er
 		layers:      b.layers(docs),
 		target:      target,
 		tempPath:    stagingPath(target),
-	}, nil
+	}}}, nil
 }
 
 // CommentPreservingCodec is an optional interface a [Codec] may satisfy to

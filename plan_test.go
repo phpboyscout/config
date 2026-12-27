@@ -30,8 +30,8 @@ func routingSnapshot() *Snapshot {
 // sourcesOf lists a snapshot's sources in precedence order, which is what
 // routing walks to decide what outranks a target.
 func sourcesOf(snap *Snapshot) []Source {
-	out := make([]Source, 0, len(snap.layers))
-	for _, l := range snap.layers {
+	out := make([]Source, 0, len(snap.state().layers))
+	for _, l := range snap.state().layers {
 		out = append(out, l.Source)
 	}
 
@@ -265,7 +265,7 @@ func routesOf(snap *Snapshot) routes {
 func writableOf(snap *Snapshot) []Source {
 	var out []Source
 
-	for _, l := range snap.layers {
+	for _, l := range snap.state().layers {
 		if l.Source.Writable {
 			out = append(out, l.Source)
 		}

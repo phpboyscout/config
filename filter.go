@@ -141,7 +141,7 @@ func Filtered(b Backend, opts ...FilterOption) Backend {
 		return b
 	}
 
-	f := &filtered{inner: b, rules: rules}
+	f := &filtered{&filteredRef{&filteredState{inner: b, rules: rules}}}
 
 	// The returned value must implement exactly the optional interfaces the
 	// inner backend does — the capability-honesty rule the filesystem adapters
@@ -153,27 +153,33 @@ func Filtered(b Backend, opts ...FilterOption) Backend {
 	// behaviour coincide: an undeclared kind defaults to SourceFile either way,
 	// and a zero poll hint is ignored either way. Varying on those too would
 	// mean sixteen types to say nothing extra.
-	writable, isWritable := b.(WritableBackend)
-	watchable, isWatchable := b.(WatchableBackend)
+	var isWritable, isWatchable bool
+
+	f.write, isWritable = b.(WritableBackend)
+	f.watch, isWatchable = b.(WatchableBackend)
 
 	switch {
 	case isWritable && isWatchable:
-		return &filteredWritableWatchable{
-			filteredWritable: filteredWritable{filtered: f, write: writable},
-			watch:            watchable,
-		}
+		return &filteredWritableWatchable{filteredWritable{f}}
 	case isWritable:
-		return &filteredWritable{filtered: f, write: writable}
+		return &filteredWritable{f}
 	case isWatchable:
-		return &filteredWatchable{filtered: f, watch: watchable}
+		return &filteredWatchable{f}
 	default:
 		return f
 	}
 }
 
 // filtered is the read half of a filtered backend.
-type filtered struct {
+type filtered struct{ *filteredRef }
+
+type filteredRef struct{ *filteredState }
+
+type filteredState struct {
 	inner Backend
+	// write and watch are inner again, nil where it isn't one.
+	write WritableBackend
+	watch WatchableBackend
 	rules filterRules
 
 	// withheld records the sensitive paths this filter removed at the last
@@ -226,7 +232,7 @@ func (f *filtered) sensitiveLayer(s Source) bool { return innerSensitiveLayer(f.
 
 func (f *filtered) hasConstraint() bool { return innerHasConstraint(f.inner) }
 
-func (f *filtered) nestedStore() *Store { return innerNestedStore(f.inner) }
+func (f *filtered) nestedStore() *store { return innerNestedStore(f.inner) }
 
 // BindKeyCase forwards, then records the mode its patterns match in.
 func (f *filtered) BindKeyCase(caseSensitive bool) error {
@@ -385,8 +391,6 @@ func filterValues(values map[string]any, rules filterRules, prefix []string, key
 
 type filteredWritable struct {
 	*filtered
-
-	write WritableBackend
 }
 
 // Prepare refuses a Set to a denied key, for a caller that did not come through
@@ -403,12 +407,16 @@ func (f *filteredWritable) Prepare(ctx context.Context, edits []Edit) (Pending, 
 		return nil, err
 	}
 
-	return &filteredPending{Pending: staged, filter: f.filtered}, nil
+	return &filteredPending{&filteredPendingRef{&filteredPendingState{Pending: staged, filter: f.filtered}}}, nil
 }
 
 // filteredPending is a staged write whose layers go through the filter, as they
 // do on a load.
-type filteredPending struct {
+type filteredPending struct{ *filteredPendingRef }
+
+type filteredPendingRef struct{ *filteredPendingState }
+
+type filteredPendingState struct {
 	Pending
 
 	filter *filtered
@@ -422,8 +430,6 @@ func (p *filteredPending) Layers() []Layer {
 
 type filteredWatchable struct {
 	*filtered
-
-	watch WatchableBackend
 }
 
 func (f *filteredWatchable) Watch(ctx context.Context, interval time.Duration, onChange func()) (func(), error) {
@@ -432,8 +438,6 @@ func (f *filteredWatchable) Watch(ctx context.Context, interval time.Duration, o
 
 type filteredWritableWatchable struct {
 	filteredWritable
-
-	watch WatchableBackend
 }
 
 func (f *filteredWritableWatchable) Watch(ctx context.Context, interval time.Duration, onChange func()) (func(), error) {

@@ -55,7 +55,7 @@ func innerConstrain(inner Backend, layers []Layer, r *ValidationResult) {
 	}
 }
 
-func innerNestedStore(inner Backend) *Store {
+func innerNestedStore(inner Backend) *store {
 	if h, ok := inner.(storeHolder); ok {
 		return h.nestedStore()
 	}
