@@ -3,7 +3,9 @@ package config_test
 import (
 	"context"
 	"fmt"
+	"io"
 	"io/fs"
+	"log/slog"
 	"sync"
 	"testing"
 	"time"
@@ -26,7 +28,12 @@ type remoteStore interface {
 }
 
 // remoteBackend contributes configuration from a remote key-value store.
-type remoteBackend struct {
+type remoteBackend struct{ *remoteRef }
+
+// remoteRef keeps the state two pointers down, where fmt never reaches it.
+type remoteRef struct{ *remoteState }
+
+type remoteState struct {
 	store  remoteStore
 	prefix string
 
@@ -35,13 +42,18 @@ type remoteBackend struct {
 }
 
 func newRemoteBackend(store remoteStore, prefix string) *remoteBackend {
-	return &remoteBackend{store: store, prefix: prefix}
+	return &remoteBackend{&remoteRef{&remoteState{store: store, prefix: prefix}}}
 }
 
 // ID identifies the backend in diagnostics — and, for a writable backend, is
 // how the Store finds it again when routing a write. It must equal the
 // Source.Name of the layers Load returns.
 func (b *remoteBackend) ID() string { return b.prefix }
+
+// Format and LogValue print the ID and none of the values.
+func (b *remoteBackend) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, b.ID()) }
+
+func (b *remoteBackend) LogValue() slog.Value { return slog.StringValue(b.ID()) }
 
 // Capabilities describes what this source can and cannot do.
 func (b *remoteBackend) Capabilities() config.Capabilities {
@@ -315,7 +327,7 @@ func (b *remoteBackend) Prepare(ctx context.Context, edits []config.Edit) (confi
 		next[edit.Path] = edit.Value
 	}
 
-	return &remotePending{
+	return &remotePending{&remotePendingRef{&remotePendingState{
 		backend: b,
 		next:    next,
 		// The version read here is what Verify compares against, so a change
@@ -329,17 +341,27 @@ func (b *remoteBackend) Prepare(ctx context.Context, edits []config.Edit) (confi
 
 			return copied
 		}(),
-	}, nil
+	}}}, nil
 }
 
 // remotePending is one backend's staged write.
-type remotePending struct {
+type remotePending struct{ *remotePendingRef }
+
+type remotePendingRef struct{ *remotePendingState }
+
+type remotePendingState struct {
 	backend   *remoteBackend
 	next      map[string]any
 	previous  map[string]any
 	version   uint64
 	committed bool
 }
+
+func (p *remotePending) Format(f fmt.State, _ rune) {
+	_, _ = io.WriteString(f, "write to "+p.backend.ID())
+}
+
+func (p *remotePending) LogValue() slog.Value { return slog.StringValue("write to " + p.backend.ID()) }
 
 // Layers is what this backend will contribute once committed.
 //

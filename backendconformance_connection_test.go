@@ -2,6 +2,8 @@ package config_test
 
 import (
 	"context"
+	"fmt"
+	"io"
 	"io/fs"
 	"sync"
 	"sync/atomic"
@@ -27,7 +29,11 @@ var errUnreachable = errors.NewSentinel("config.test_unreachable", "connection r
 // is memoised, failure is not, and neither ID nor Capabilities touches the
 // connection. A backend built on sync.OnceValues would pass every other subtest
 // in the suite and fail connection_failure_is_not_cached.
-type lazyBackend struct {
+type lazyBackend struct{ *lazyRef }
+
+type lazyRef struct{ *lazyState }
+
+type lazyState struct {
 	name string
 
 	// dial stands in for building a client. It is swapped by heal, under the
@@ -38,6 +44,8 @@ type lazyBackend struct {
 }
 
 func (b *lazyBackend) ID() string { return b.name }
+
+func (b *lazyBackend) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, b.ID()) }
 
 func (b *lazyBackend) Capabilities() config.Capabilities {
 	// Static, and answerable with no connection — which is the contract.
@@ -104,7 +112,7 @@ func newLazyUnreachable(t *testing.T) (config.Backend, func()) {
 
 	remote := newFakeRemote(conformanceSeed())
 
-	backend := &lazyBackend{
+	backend := &lazyBackend{&lazyRef{&lazyState{
 		name: "lazy-remote",
 		dial: func() (*fakeRemote, error) {
 			if !reachable.Load() {
@@ -113,7 +121,7 @@ func newLazyUnreachable(t *testing.T) (config.Backend, func()) {
 
 			return remote, nil
 		},
-	}
+	}}}
 
 	return backend, func() { reachable.Store(true) }
 }
@@ -128,10 +136,10 @@ func TestBackendConformance_LazyConnection(t *testing.T) {
 		NewBackend: func(_ *testing.T, seed map[string]any) (config.Backend, backendconformance.Control) {
 			remote := newFakeRemote(seed)
 			build := func(r *fakeRemote) config.Backend {
-				return &lazyBackend{
+				return &lazyBackend{&lazyRef{&lazyState{
 					name: "lazy-remote",
 					dial: func() (*fakeRemote, error) { return r, nil },
-				}
+				}}}
 			}
 
 			return build(remote), &suiteControl{remote: remote, reopen: build}

@@ -207,6 +207,7 @@ func Run(t *testing.T, s Suite) {
 	t.Run("absent_source_tolerated", s.absentSourceTolerated)
 	t.Run("apply_tolerated_beside_absent_source", s.applyToleratedBesideAbsentSource)
 	t.Run("provenance_names_backend", s.provenanceNamesBackend)
+	t.Run("prints_no_values", s.printsNoValues)
 
 	// Discover the capability from the type, never a flag — the same split the
 	// backend interfaces enforce (store-architecture D11).

@@ -53,14 +53,21 @@ package myapp
 import (
 	"context"
 	"fmt"
+	"io"
 	"io/fs"
+	"log/slog"
 	"sync"
 	"time"
 
 	"gitlab.com/phpboyscout/go/config"
 )
 
-type remoteBackend struct {
+type remoteBackend struct{ *remoteRef }
+
+// remoteRef keeps the state two pointers down, where fmt never reaches it.
+type remoteRef struct{ *remoteState }
+
+type remoteState struct {
 	store  remoteStore
 	prefix string
 
@@ -71,7 +78,7 @@ type remoteBackend struct {
 }
 
 func newRemoteBackend(store remoteStore, prefix string) *remoteBackend {
-	return &remoteBackend{store: store, prefix: prefix}
+	return &remoteBackend{&remoteRef{&remoteState{store: store, prefix: prefix}}}
 }
 ```
 
@@ -206,6 +213,24 @@ with `config.ErrSensitiveLeak`, rather than silently written to the plain file.
 Note what is *not* here: nothing says whether you can be written to or watched. Those are
 answered by implementing the interfaces below, so the compiler checks them once instead of
 every caller checking a flag, and so a backend cannot claim one thing and do another.
+
+## Print what it is, not what it holds
+
+`fmt` prints a type's fields unless the type says otherwise, and your backend's fields hold
+configuration. Print the ID instead:
+
+```go
+// Format and LogValue print the ID and none of the values.
+func (b *remoteBackend) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, b.ID()) }
+
+func (b *remoteBackend) LogValue() slog.Value { return slog.StringValue(b.ID()) }
+```
+
+`fmt` can't call a method on a value in another struct's unexported field, so it prints the
+fields there whatever methods you write. That is why the state above sits two pointers down:
+`fmt` follows one of them at most. A pending write needs the same two things. The
+`prints_no_values` case in the [conformance suite](https://gitlab.com/phpboyscout/go/config/-/tree/main/backendconformance)
+prints and logs both, and fails if a value it gave them shows.
 
 ## Watch: take part in hot-reload
 
@@ -344,20 +369,30 @@ func (b *remoteBackend) Prepare(ctx context.Context, edits []config.Edit) (confi
 		next[edit.Path] = edit.Value
 	}
 
-	return &remotePending{backend: b, next: next, previous: current, version: version}, nil
+	return &remotePending{&remotePendingRef{&remotePendingState{
+		backend: b, next: next, previous: current, version: version,
+	}}}, nil
 }
 ```
 
 ### The pending write
 
 ```go
-type remotePending struct {
+type remotePending struct{ *remotePendingRef }
+
+type remotePendingRef struct{ *remotePendingState }
+
+type remotePendingState struct {
 	backend   *remoteBackend
 	next      map[string]any
 	previous  map[string]any
 	version   uint64
 	committed bool
 }
+
+func (p *remotePending) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, "write to "+p.backend.ID()) }
+
+func (p *remotePending) LogValue() slog.Value { return slog.StringValue("write to " + p.backend.ID()) }
 
 // Layers is what this backend will contribute once committed: the
 // post-commit state, which is what lets the Store build the next snapshot

@@ -3,7 +3,9 @@ package config_test
 import (
 	"context"
 	"fmt"
+	"io"
 	"io/fs"
+	"log/slog"
 	"testing"
 
 	"gitlab.com/phpboyscout/go/errors"
@@ -109,14 +111,18 @@ func TestBackendConformance_SensitiveReadOnly(t *testing.T) {
 // readOnlyBackend is a backend that reads but neither writes nor watches — it
 // implements Backend and nothing more, so the suite discovers it is read-only
 // from the type and runs read_only_skipped_by_routing.
-type readOnlyBackend struct {
+type readOnlyBackend struct{ *readOnlyRef }
+
+type readOnlyRef struct{ *readOnlyState }
+
+type readOnlyState struct {
 	store     remoteStore
 	prefix    string
 	sensitive bool
 }
 
 func newReadOnlyBackend(store remoteStore, prefix string) *readOnlyBackend {
-	return &readOnlyBackend{store: store, prefix: prefix}
+	return &readOnlyBackend{&readOnlyRef{&readOnlyState{store: store, prefix: prefix}}}
 }
 
 // newSensitiveReadOnlyBackend is a read-only backend that also declares itself
@@ -124,10 +130,14 @@ func newReadOnlyBackend(store remoteStore, prefix string) *readOnlyBackend {
 // manager) has. The suite must confirm a write to a key it owns is refused, not
 // routed into the plain layer beneath.
 func newSensitiveReadOnlyBackend(store remoteStore, prefix string) *readOnlyBackend {
-	return &readOnlyBackend{store: store, prefix: prefix, sensitive: true}
+	return &readOnlyBackend{&readOnlyRef{&readOnlyState{store: store, prefix: prefix, sensitive: true}}}
 }
 
 func (b *readOnlyBackend) ID() string { return b.prefix }
+
+func (b *readOnlyBackend) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, b.ID()) }
+
+func (b *readOnlyBackend) LogValue() slog.Value { return slog.StringValue(b.ID()) }
 
 func (b *readOnlyBackend) Capabilities() config.Capabilities {
 	return config.Capabilities{Sensitive: b.sensitive}

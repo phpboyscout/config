@@ -2,6 +2,8 @@ package config_test
 
 import (
 	"context"
+	"fmt"
+	"io"
 	"io/fs"
 	"sync"
 	"testing"
@@ -21,16 +23,22 @@ import (
 // this backend's hour-long hint and never fire in time — which is exactly the
 // regression an explicit interval defends against (a real one surfaced when
 // config-azure-appconfig began advertising its 30s cadence).
-type pollingSlowHintBackend struct {
+type pollingSlowHintBackend struct{ *pollingSlowHintRef }
+
+type pollingSlowHintRef struct{ *pollingSlowHintState }
+
+type pollingSlowHintState struct {
 	store  remoteStore
 	prefix string
 }
 
 func newPollingSlowHintBackend(store remoteStore, prefix string) *pollingSlowHintBackend {
-	return &pollingSlowHintBackend{store: store, prefix: prefix}
+	return &pollingSlowHintBackend{&pollingSlowHintRef{&pollingSlowHintState{store: store, prefix: prefix}}}
 }
 
 func (b *pollingSlowHintBackend) ID() string { return b.prefix }
+
+func (b *pollingSlowHintBackend) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, b.ID()) }
 
 func (b *pollingSlowHintBackend) Capabilities() config.Capabilities {
 	return config.Capabilities{NativeWatch: false} // it must be polled
