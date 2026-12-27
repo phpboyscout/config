@@ -64,8 +64,13 @@ one of the variables.
   part of the value, not a comment.
 - An `export ` prefix is accepted, so a file meant to be sourced by a shell also reads.
 - One pair of matching single or double quotes around a value is stripped.
-- A line with no `=` or an empty key fails the load with `config.ErrBackendParse`, naming the
-  file and line.
+- A quoted value can't span lines. A value that opens a quote and doesn't close it on the same line
+  fails the load with `config.ErrBackendParse`.
+- A line with no `=` or an empty key fails the load with `config.ErrBackendParse`.
+- A name that starts or ends with an underscore, or has two together, fails the load with
+  `config.ErrEmptyKey`.
+
+Each of these errors gives the file and line, and none of the line's text.
 
 ### No interpolation
 
@@ -110,6 +115,8 @@ To test through a store, point `config.Dir(t.TempDir())` at a file you write fir
 | Error | Cause | Fix |
 |---|---|---|
 | `config.ErrBackendParse` | A line has no `=`, or an empty key. The error names the file and line. | Fix the line, or comment it out with `#`. |
+| `config.ErrBackendParse` | A value opens a quote and doesn't close it on the same line. The error gives the file and line. | Put the value on one line and close the quote. If the quote is part of the value, wrap the value in the other kind: `A='"first'`. |
+| `config.ErrEmptyKey` | A name starts or ends with an underscore, or has two together. The error gives the file and line. | Rename the variable. |
 | `config.ErrBackendUnsafe` | A name is a prefix of another, such as `LOG` beside `LOG_LEVEL`. The error names the file and line. | Rename one of the variables. |
 | `config.ErrNoWritableLayer` | An `Apply` set a key and no layer in the store can be written. | Add a writable layer, such as a YAML file. |
 
