@@ -25,13 +25,13 @@ import (
 )
 
 store, err := config.NewStore(ctx,
-	config.WithEnv("MYAPP"),                        // overrides
 	config.WithFiles(config.OS(), "config.yaml"),   // ordinary settings
-	config.WithBackend(configkeychain.New(          // secrets, on top
+	config.WithBackend(configkeychain.New(          // secrets, over the file
 		configkeychain.Registered(), "myapp", map[string]string{
 			"platforms.instagram.access_token": "instagram-access-token",
 			"platforms.tiktok.refresh_token":   "tiktok-refresh-token",
 		})),
+	config.WithEnv("MYAPP"),                        // last, so that it overrides
 )
 if err != nil {
 	return err
@@ -188,13 +188,13 @@ If you already walk *environment, then keychain, then config file* per credentia
 [go/forge](https://gitlab.com/phpboyscout/go/forge) does in `ResolveToken`, that chain is a
 per-credential reimplementation of what a layer already is.
 
-The equivalent is a layer order rather than a struct:
+The equivalent is a layer order rather than a struct. Later layers win, so it reads from the bottom up:
 
 ```go
-config.WithEnv("MYAPP"),                                     // was EnvVar
 config.WithFiles(fsys, "config.yaml"),                       // was ConfigKey
 config.WithBackend(configkeychain.New(                       // was KeychainService/Account
 	configkeychain.Registered(), "myapp", keys)),
+config.WithEnv("MYAPP"),                                     // was EnvVar
 ```
 
 Reads resolve in the same order, and `Explain` can now say which layer answered.
