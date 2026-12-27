@@ -72,7 +72,8 @@ key"* should mean. Three cases follow from it:
 - Pinning a denied key to the filtered backend with `config.To` fails with
   `ErrInvalidTarget`.
 - A section counts as denied if any key inside it is. Set the permitted keys one by one
-  to write them here.
+  to write them here. On a secret store, a section that mixes the two
+  [can be refused](#saving-to-a-filtered-secret-store).
 
 `Remove` works on anything the filtered backend shows you. If a denied key should be
 refused and reported instead, use [`Constrained`](compose-schemas.md#bound-what-a-source-may-contribute).
@@ -115,6 +116,42 @@ Two consequences worth knowing:
   from real data rather than derived from the rules, so denying a key the backend does
   not have refuses nothing. A map is judged by the leaves it carries, so
   setting a whole section is refused when the section includes a hidden secret.
+
+## Saving to a filtered secret store
+
+This applies to a secret store you can write to, such as [the OS keychain](keychain.md). A read-only
+one, such as Vault, takes no writes: a key it holds is refused, and any other goes to the file.
+
+A write that mixes permitted and denied keys is refused, if passing over the secret store would take
+it to a plain file. With `Allow("db.password")`, this fails even while the store is empty:
+
+```go
+store.Apply(ctx, config.Set("db", map[string]any{"password": "new", "user": "app"}))
+// → ErrSensitiveLeak, naming db.password
+```
+
+A map written at a permitted key that the pattern doesn't reach inside, such as a map at
+`db.password` here, is refused the same way.
+
+A key beneath a permitted one isn't permitted by it, so with the same filter, setting
+`db.password.value` goes to the file. To cover what is beneath a key as well as the key, allow both:
+`Allow("db.password", "db.password.**")`.
+
+!!! warning "A section the file already holds is saved to the file"
+
+    If the file already has a `db` section and the secret store holds nothing in it, the whole
+    write above goes to the file, the password included, as it does without a filter.
+
+So save a secret key by itself, pinned to the secret store by its ID:
+
+```go
+store.Apply(ctx, config.Set("db.password", "new", config.To(keychain.ID())))
+```
+
+The pin matters when the file holds `db.password` too, because an existing key is otherwise saved
+where it already is. The pinned write leaves that old copy in the file, so remove it yourself.
+
+A write you pin to the file isn't passing over anything, so it isn't refused for holding a permitted key.
 
 ## Capabilities pass through
 

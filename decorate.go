@@ -85,12 +85,22 @@ func innerSensitiveLayer(inner Backend, source Source) bool {
 // passes over it for them. Unexported for the reason [sensitiveWithholder] is.
 type pathRefuser interface {
 	refusesPath(path string, value any) bool
+
+	// takesKey reports whether a key is this backend's to hold, given the leaf
+	// at or beneath it that a write would set.
+	takesKey(key, leaf []string) bool
 }
 
 func innerRefusesPath(inner Backend, path string, value any) bool {
 	r, ok := inner.(pathRefuser)
 
 	return ok && r.refusesPath(path, value)
+}
+
+func innerTakesKey(inner Backend, key, leaf []string) bool {
+	r, ok := inner.(pathRefuser)
+
+	return !ok || r.takesKey(key, leaf)
 }
 
 func forwardKeyCase(inner Backend, caseSensitive bool) error {

@@ -160,9 +160,11 @@ is not itself sensitive, which would write secret-category material into a plain
 Secrets backends are read-only, so a write to a key one of them owns routes *down* to the
 next writable layer. Refusing it is what keeps that safe. It also fires for a key a
 sensitive backend holds but a [filter](keys-and-paths.md#filter-patterns-for-allow-and-deny)
-is hiding, because a deny list must not quietly turn a secret into a plaintext write.
+is hiding, because a deny list must not quietly turn a secret into a plaintext write. The
+same goes for a section that mixes keys the filter permits with keys it denies, when it would
+otherwise pass over a secret store that takes writes: [save the keys separately](../how-to/filter-a-backend.md#saving-to-a-filtered-secret-store).
 
-**Pinning the target does not opt out.** This is a safety invariant, not a routing
+**Pinning the target does not opt out** for a key the source holds. This is a safety invariant, not a routing
 preference. A removal is exempt, because a removal writes no value and so cannot leak one.
 
 ### `ErrForbiddenKey`

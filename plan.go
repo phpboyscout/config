@@ -237,6 +237,59 @@ func (r routes) refuses(snap *Snapshot, source Source, change Change) bool {
 	return !change.Remove || !layerDefines(snap, source, snap.keys.split(change.Path))
 }
 
+// find picks where an unpinned change goes. A source that denies the key does
+// not own it, so routing goes past it. It does not take a secret source's own
+// keys past it into a plain layer.
+func (r routes) find(snap *Snapshot, change Change, segs []string) (target Source, defines bool, err error) {
+	var (
+		candidates = slices.Clone(r.routable)
+		owner      Source
+		owned      string
+	)
+
+	for {
+		found, alreadyThere, ok := findTarget(snap, candidates, segs)
+		if !ok {
+			return Source{}, false, fmt.Errorf("%w: %s", ErrNoWritableLayer, change.Path)
+		}
+
+		if !r.refuses(snap, found, change) {
+			if owned != "" && !snap.guard.sensitive[found] {
+				return Source{}, false, fmt.Errorf("%w: %q belongs to the sensitive source %q, whose filter "+
+					"does not take the whole write, so it cannot be written to %q", ErrSensitiveLeak, owned, owner, found)
+			}
+
+			return found, alreadyThere, nil
+		}
+
+		if owned == "" && snap.guard.sensitive[found] {
+			owner, owned = found, takenKey(snap.keys, r.owners[found], change)
+		}
+
+		candidates = slices.DeleteFunc(candidates, func(s Source) bool { return s == found })
+	}
+}
+
+// takenKey names a key in the change that the backend's filter takes, or "".
+//
+// A pattern that names a key without covering what is beneath it still claims a
+// map written there, so each leaf's parents count, down from the change's path.
+func takenKey(keys keyCase, owner Backend, change Change) string {
+	top := len(keys.split(change.Path))
+
+	for _, leaf := range writtenLeaves(keys, change.Path, change.Value) {
+		segs := keys.split(leaf)
+
+		for n := len(segs); n >= top; n-- {
+			if innerTakesKey(owner, segs[:n], segs) {
+				return strings.Join(segs[:n], ".")
+			}
+		}
+	}
+
+	return ""
+}
+
 func route(snap *Snapshot, r routes, changes []Change) (*Plan, error) {
 	if len(changes) == 0 {
 		return nil, ErrNoChanges
@@ -289,14 +342,9 @@ func routeOne(snap *Snapshot, r routes, values map[Source]map[string]any, change
 
 		target, defines = pinned, layerDefines(snap, pinned, segs)
 	} else {
-		// A source that denies the key does not own it, so routing goes past it.
-		accepting := slices.DeleteFunc(slices.Clone(r.routable), func(s Source) bool {
-			return r.refuses(snap, s, change)
-		})
-
-		found, alreadyThere, ok := findTarget(snap, accepting, segs)
-		if !ok {
-			return Operation{}, fmt.Errorf("%w: %s", ErrNoWritableLayer, change.Path)
+		found, alreadyThere, err := r.find(snap, change, segs)
+		if err != nil {
+			return Operation{}, err
 		}
 
 		target, defines = found, alreadyThere

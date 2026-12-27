@@ -134,6 +134,7 @@ func (c *constrained) pinOnlyLayers() bool                 { return innerPinOnly
 func (c *constrained) withheldSensitive() []string         { return innerWithheldSensitive(c.inner) }
 func (c *constrained) sensitiveLayer(s Source) bool        { return innerSensitiveLayer(c.inner, s) }
 func (c *constrained) refusesPath(p string, v any) bool    { return innerRefusesPath(c.inner, p, v) }
+func (c *constrained) takesKey(key, leaf []string) bool    { return innerTakesKey(c.inner, key, leaf) }
 func (c *constrained) hasConstraint() bool                 { return true }
 func (c *constrained) nestedStore() *Store                 { return innerNestedStore(c.inner) }
 

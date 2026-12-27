@@ -50,10 +50,8 @@ func (r filterRules) permits(segs []string, keys keyCase) bool {
 		return false
 	}
 
-	for _, pattern := range r.deny {
-		if matchPattern(pattern, segs, keys) {
-			return false
-		}
+	if r.denies(segs, keys) {
+		return false
 	}
 
 	if len(r.allow) == 0 {
@@ -67,6 +65,10 @@ func (r filterRules) permits(segs []string, keys keyCase) bool {
 	}
 
 	return false
+}
+
+func (r filterRules) denies(segs []string, keys keyCase) bool {
+	return slices.ContainsFunc(r.deny, func(pattern string) bool { return matchPattern(pattern, segs, keys) })
 }
 
 // matchPattern reports whether a dotted-path pattern matches a split path.
@@ -315,6 +317,12 @@ func (f *filtered) refusesPath(path string, value any) bool {
 	return slices.ContainsFunc(leaves, func(leaf string) bool {
 		return !f.rules.permits(keys.split(leaf), keys)
 	})
+}
+
+func (f *filtered) takesKey(key, leaf []string) bool {
+	keys := f.binding.keys()
+
+	return f.rules.permits(key, keys) && !f.rules.denies(leaf, keys) && innerTakesKey(f.inner, key, leaf)
 }
 
 // withheldSensitive reports the sensitive paths this filter is hiding,
