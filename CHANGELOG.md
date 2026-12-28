@@ -1,5 +1,20 @@
 # Changelog
 
+## [v0.25.0](https://gitlab.com/phpboyscout/go/config/-/releases/v0.25.0)
+
+[Compare to previous version](https://gitlab.com/phpboyscout/go/config/-/compare/v0.24.2...v0.25.0)
+
+### Notes
+
+- The backendconformance suite has a new case, prints_no_values. It prints and logs a backend and its pending writes, and fails if a value it gave them shows. The guide to writing a custom backend shows how to keep values out.
+
+- A Store, View, Plan, Layer, Change and the types around them now print and log as a short description, such as "config.yaml, 12 keys", and not as the values they hold. The package documentation lists the cases where a value can still print, such as a Layer in an unexported field of your own struct. The text is for people and may change, so don't parse it. JSON is unchanged: a Layer, Change, Plan or other type with exported fields still holds its values there, and a Store or View writes {}. A JSON log writes the short description when one of these types is logged on its own, and that JSON when it sits inside another value. A copy of a Store or an ObservedSection now shares its state with the original.
+
+### Features
+
+- **backendconformance**: check that a backend prints no values ([178249f](https://gitlab.com/phpboyscout/go/config/-/commit/178249f0fa9f3912adad6821d3b9f8eac855a4fd))
+- print what a config type is, never what it holds ([4b870a4](https://gitlab.com/phpboyscout/go/config/-/commit/4b870a4ebbc813601abadf513730dfc4b2b183a7))
+
 ## [v0.24.2](https://gitlab.com/phpboyscout/go/config/-/releases/v0.24.2)
 
 [Compare to previous version](https://gitlab.com/phpboyscout/go/config/-/compare/v0.24.1...v0.24.2)
