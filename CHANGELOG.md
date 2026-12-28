@@ -1,5 +1,18 @@
 # Changelog
 
+## [v0.24.2](https://gitlab.com/phpboyscout/go/config/-/releases/v0.24.2)
+
+[Compare to previous version](https://gitlab.com/phpboyscout/go/config/-/compare/v0.24.1...v0.24.2)
+
+### Notes
+
+- A write that would pass over a filtered, writable secret source into a plain file is refused with `ErrSensitiveLeak` if it holds a key the filter permits, or is a map at such a key. The error names the key. Save a section's permitted and denied keys separately, and each goes where it belongs. A section the plain file already holds is still saved there whole, secret keys included, if the secret source holds nothing in it: save a secret key by itself, pinned to its source with `config.To`.
+
+### Bug Fixes
+
+- **deps**: update module gitlab.com/phpboyscout/go/yamldoc to v0.10.3 ([a8a7f75](https://gitlab.com/phpboyscout/go/config/-/commit/a8a7f7578a4cc232e9ed4d277e7a88f1c1763e05))
+- **store**: keep a filtered secret source's own keys out of plain layers ([7707a97](https://gitlab.com/phpboyscout/go/config/-/commit/7707a9725bbbb7991d024f04f1fdda36d3fbc282))
+
 ## [v0.24.1](https://gitlab.com/phpboyscout/go/config/-/releases/v0.24.1)
 
 [Compare to previous version](https://gitlab.com/phpboyscout/go/config/-/compare/v0.24.0...v0.24.1)
