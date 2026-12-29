@@ -1,5 +1,26 @@
 # Changelog
 
+## [v0.25.1](https://gitlab.com/phpboyscout/go/config/-/releases/v0.25.1)
+
+[Compare to previous version](https://gitlab.com/phpboyscout/go/config/-/compare/v0.25.0...v0.25.1)
+
+### Notes
+
+- A string such as `2022-06-28`, `1_000` or `0b11` is now written in quotes and reads back as the string you gave, in lists, maps and keys too. Before, it was written plain and read back as a date or a number, with no error. A value already in a file stays as it is until you set it again.
+
+- A config file that is a relative link inside a linked directory, a common dotfiles layout, is now written where the system finds it. Before, `Apply` could overwrite an unrelated file, or create a stray one, and report success.
+
+- A value promoted into a `Nested` store stays published. Before, the outer store's next write put the old value back in memory and told observers so, though the file was right. The nested store's own values are now current as soon as `Apply` returns, but its observers still wait for its next reload.
+
+- Setting or removing a whole section of a `Filtered` source now fails with `ErrInvalidTarget` when the filter hides keys under it, where it used to delete them. The error names the section only. Set or remove the visible keys one by one instead.
+
+### Bug Fixes
+
+- **yaml**: quote a string the value parser would read as something else ([df34396](https://gitlab.com/phpboyscout/go/config/-/commit/df343967f2ac905ecc19d081671e5baf9541848c))
+- **write**: follow links through linked directories ([902afb4](https://gitlab.com/phpboyscout/go/config/-/commit/902afb445adf4f0f68f1db85f202e2a63cd70933))
+- **store**: keep a promoted value published ([30e64c4](https://gitlab.com/phpboyscout/go/config/-/commit/30e64c4cec78de16ee661be6cdc68bc39aac9485))
+- **store**: refuse a section write that would delete hidden keys ([a3b4d82](https://gitlab.com/phpboyscout/go/config/-/commit/a3b4d8218a651fb632e9363d84e95248947360d0))
+
 ## [v0.25.0](https://gitlab.com/phpboyscout/go/config/-/releases/v0.25.0)
 
 [Compare to previous version](https://gitlab.com/phpboyscout/go/config/-/compare/v0.24.2...v0.25.0)
