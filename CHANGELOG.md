@@ -1,5 +1,44 @@
 # Changelog
 
+## [v0.26.0](https://gitlab.com/phpboyscout/go/config/-/releases/v0.26.0)
+
+[Compare to previous version](https://gitlab.com/phpboyscout/go/config/-/compare/v0.25.1...v0.26.0)
+
+### Notes
+
+- Some decoding errors are worded differently. A YAML document that is a single value, a value that doesn't match its tag, and an alias with no anchor are each described in plain words with the document and, where it's known, the line. A file with either of the last two was already refused before that point, and its wording hasn't changed. Text that can't be read as a type such as `time.Time`, `time.Duration` or `netip.Addr` is reported as "isn't a valid" one. A type of your own with an `UnmarshalText` method usually keeps its own message. `errors.Is` and `errors.As` still match what they matched before. `errors.Unwrap` no longer reaches the underlying library's error.
+
+- An `Apply` across several files now writes every new file beside its target before it replaces the first. If one directory can't be written, or the disk is full, you get a plain error and no config file has changed, where you used to get `ErrPartialCommit` or a write that had to be undone. A write that does have to be undone can now restore a read-only file, and can't leave one half written.
+
+- If you cancel an `Apply` that writes to several sources, the ones already written are now put back, remote ones included. Before, they kept the new values and you got `ErrPartialCommit`. `Apply` can take up to 20 seconds per source to return after you cancel it.
+
+- When a change seen by `Watch` can't be loaded because a source is briefly out of reach, the store now tries again until it can, after one second at first and at most a minute apart. It used to keep the old values until the next change. While it retries, `OnReloadError` is called again only when the error's text changes. A source that doesn't parse, fails validation or spells one key two ways isn't retried, and `Reload` still tries once.
+
+- Decoding into a struct now follows its tags in five cases where it silently didn't: a `mapstructure` name with capitals whose struct has `yaml` or `json` tags inside, an embedded struct with such tags inside, a named field marked `,inline`, a field whose name is another field's tag, and an embedded struct that a tag names. The last two can change what your program reads. `Host` tagged `yaml:"name"` beside `Name` tagged `yaml:"host"` now reads each value where its tag says, where before they were swapped. An embedded struct tagged `yaml:"common"` now reads the `common` section, where before it read its parent's keys. An embedded pointer to a struct is now filled from its parent's keys, as an embedded struct is. `UnmarshalSection` no longer hangs on a struct that holds a pointer to its own type.
+
+- You can now set and remove a YAML key that is a number or a boolean, such as `8080:` or `true:`. In a mapping that uses a merge key (`<<: *base`), setting part of an inherited section, or removing something inherited, now fails with `ErrInvalidTarget`. Before, setting one key made the rest of the section disappear, and the removal did nothing. Set the section as a whole, or change it where it's defined. You can still override a single inherited value.
+
+- Writing to a nested store through an outer one, with `NestedPromotable` and `To`, now also has to satisfy the nested store's own schema and constraints. A write it would refuse directly fails with `ErrInvalidConfig`, naming the nested store, and changes nothing. Before, the write went through and the nested store could then fail to load. Pick a value the nested store allows, or keep it in the outer store.
+
+- A schema built from struct tags now checks the fields inside an untagged pointer to a struct, such as `Server *ServerConfig`, exactly as it does for the struct itself. They were ignored before. Configuration that used to load can now be refused, and the error names the key. If the whole section is optional, drop `validate:"required"` from the keys inside it.
+
+- `Store.Validate` now reports what the `WithSchema` schema and constraints on the environment or a nested store object to. Before, it could call a configuration valid that the load had just rejected. A command that checks configuration this way may start to report problems that were already there. When you pass a path, constraint failures outside it are no longer listed.
+
+### Features
+
+- read each struct field where its tags say ([ecb28e7](https://gitlab.com/phpboyscout/go/config/-/commit/ecb28e79a498a7d53d601b7cd40003285256436a))
+- edit YAML keys as they load, and don't hide inherited ones ([d51f3ef](https://gitlab.com/phpboyscout/go/config/-/commit/d51f3ef53705a6f2e8a4bd6026c1e5a31715ba5f))
+- hold a promotion to the nested store's own schema ([e01b022](https://gitlab.com/phpboyscout/go/config/-/commit/e01b022bf173c75139cf1c3856847fd38fa44091))
+- check a pointer to a struct as the section it is ([87abed7](https://gitlab.com/phpboyscout/go/config/-/commit/87abed76977c5c75b06b6f24cdc647adfde94e73))
+
+### Bug Fixes
+
+- say what is wrong with a value or document in our own words ([bba71e7](https://gitlab.com/phpboyscout/go/config/-/commit/bba71e716963b5ecfa7c716c7408d893c2431458))
+- stage every file before replacing the first ([44e1303](https://gitlab.com/phpboyscout/go/config/-/commit/44e13031371f90c12c5dc459f83309fea49b7151))
+- undo a half-finished write after the caller cancels ([f21a6ee](https://gitlab.com/phpboyscout/go/config/-/commit/f21a6eef719b21def816a7b40b095b119c0fe37e))
+- try a failed watch reload again until it succeeds ([1f0f273](https://gitlab.com/phpboyscout/go/config/-/commit/1f0f2735be81618f547a5b21187fe1bfd0678043))
+- make Store.Validate ask everything the load asked ([e31411e](https://gitlab.com/phpboyscout/go/config/-/commit/e31411e89a3dc79d12238c3101dacafbb62cd3c6))
+
 ## [v0.25.1](https://gitlab.com/phpboyscout/go/config/-/releases/v0.25.1)
 
 [Compare to previous version](https://gitlab.com/phpboyscout/go/config/-/compare/v0.25.0...v0.25.1)
