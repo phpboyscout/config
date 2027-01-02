@@ -309,16 +309,19 @@ func newDecoder(target any, keys keyCase) (*mapstructure.Decoder, error) {
 		// enum or a domain type — so a consumer's own types work without this
 		// module having heard of them.
 		DecodeHook: mapstructure.ComposeDecodeHookFunc(
-			mapstructure.StringToTimeDurationHookFunc(),
-			mapstructure.StringToSliceHookFunc(","),
-			mapstructure.StringToNetIPAddrHookFunc(),
-			mapstructure.StringToNetIPAddrPortHookFunc(),
-			mapstructure.StringToNetIPPrefixHookFunc(),
-			mapstructure.StringToIPHookFunc(),
-			mapstructure.StringToIPNetHookFunc(),
-			mapstructure.StringToURLHookFunc(),
-			mapstructure.StringToTimeLocationHookFunc(),
-			mapstructure.TextUnmarshallerHookFunc(),
+			plainErrors(mapstructure.ComposeDecodeHookFunc(
+				mapstructure.StringToTimeDurationHookFunc(),
+				mapstructure.StringToSliceHookFunc(","),
+				mapstructure.StringToNetIPAddrHookFunc(),
+				mapstructure.StringToNetIPAddrPortHookFunc(),
+				mapstructure.StringToNetIPPrefixHookFunc(),
+				mapstructure.StringToIPHookFunc(),
+				mapstructure.StringToIPNetHookFunc(),
+				mapstructure.StringToURLHookFunc(),
+				mapstructure.StringToTimeLocationHookFunc(),
+			), always),
+			// A caller's own type can have a message worth keeping.
+			plainErrors(mapstructure.TextUnmarshallerHookFunc(), quotes),
 			structKeysHook(keys),
 		),
 	})

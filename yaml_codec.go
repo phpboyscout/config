@@ -64,7 +64,7 @@ func (YAMLCodec) Decode(path string, src []byte) ([]map[string]any, error) {
 		}
 
 		if err != nil {
-			return nil, fmt.Errorf("%w: %s document %d: %w", ErrBackendParse, path, index, err)
+			return nil, fmt.Errorf("%w: %s document %d: %w", ErrBackendParse, path, index, yamlProblem(err))
 		}
 
 		docs = append(docs, values)
